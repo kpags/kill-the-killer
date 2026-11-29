@@ -17,6 +17,7 @@ const feedbackColors = { rating: '#ffffff', stun: '#ffe452', 'target-killed': '#
 const outlinePadding = 22
 const penaltyGlowColor = '#ff1737'
 const meleeOutlineColor = '#FF735C'
+const meleeOutlineWidth = 2
 const blowgunHeadHeight = standingHeight * 0.81
 const blowgunImpactMs = 220
 
@@ -180,20 +181,21 @@ function distortScene(ctx, atlas, frame, strength, time) {
 
 function createSpriteOutline(atlas, frame, color, radius) {
   const outline = document.createElement('canvas')
-  outline.width = atlas.width + outlinePadding * 2
-  outline.height = atlas.height + outlinePadding * 2
+  const padding = Math.max(outlinePadding, Math.ceil(radius))
+  outline.width = atlas.width + padding * 2
+  outline.height = atlas.height + padding * 2
   const ctx = outline.getContext('2d')
   const diagonal = Math.round(radius / Math.SQRT2)
   for (const [x, y] of [[-radius, 0], [radius, 0], [0, -radius], [0, radius],
     [-diagonal, -diagonal], [diagonal, -diagonal], [-diagonal, diagonal], [diagonal, diagonal]]) {
-    paintFrame(ctx, atlas, frame, outlinePadding + x, outlinePadding + y)
+    paintFrame(ctx, atlas, frame, padding + x, padding + y)
   }
   ctx.globalCompositeOperation = 'source-in'
   ctx.fillStyle = color
   ctx.fillRect(0, 0, outline.width, outline.height)
   ctx.globalCompositeOperation = 'destination-out'
-  paintFrame(ctx, atlas, frame, outlinePadding, outlinePadding)
-  return outline
+  paintFrame(ctx, atlas, frame, padding, padding)
+  return { canvas: outline, padding, radius }
 }
 
 function createPlayerShadow() {
@@ -307,8 +309,12 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       outlines.set(atlas, frames)
     }
     const key = `${frame}:${color}`
-    if (!frames.has(key)) frames.set(key, createSpriteOutline(atlas, frame, color, radius))
-    ctx.drawImage(frames.get(key), -80 - outlinePadding, -footRow - outlinePadding)
+    let outline = frames.get(key)
+    if (outline?.radius !== radius) {
+      outline = createSpriteOutline(atlas, frame, color, radius)
+      frames.set(key, outline)
+    }
+    ctx.drawImage(outline.canvas, -80 - outline.padding, -footRow - outline.padding)
   }
 
   function paintPenaltyGlow(actor, strength) {
@@ -554,7 +560,8 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         ctx.filter = 'none'
         paintPenaltyGlow(actor, penaltyGlowStrength(glowUntil, serverNow))
       }
-      if (actor.id === meleeTargetId) paintOutline(actor, meleeOutlineColor, 12)
+      // Convert CSS pixels to atlas pixels before the sprite and canvas transforms are applied.
+      if (actor.id === meleeTargetId) paintOutline(actor, meleeOutlineColor, meleeOutlineWidth * ratio / (scale * modelScale))
       if (penaltyStrength && !(penaltyActive && actor.id === playerId)) {
         // Apply the color filter on a sprite-sized canvas to keep the fade responsive.
         grayscaleCtx.clearRect(0, 0, 160, 136)

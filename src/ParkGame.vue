@@ -6,6 +6,11 @@ import { combatCueFadeMs, equippedAttackRange, itemCooldownMs, killFlashMs,
 import { maxProfile, profileBarSize, profileBars, profileFill } from '../shared/profile.js'
 import killedCueArt from '../assets/animation/killed/sprite_sheet.png'
 import stunnedCueArt from '../assets/animation/stunned/sprite_sheet.png'
+import actionsIcon from '../assets/images/controls/mobile/actions.png'
+import attackIcon from '../assets/images/controls/mobile/attack.png'
+import interactIcon from '../assets/images/controls/mobile/interact.png'
+import scoreboardIcon from '../assets/images/controls/mobile/scoreboard.png'
+import sprintIcon from '../assets/images/controls/mobile/sprint.png'
 import AudioSettings from './AudioSettings.vue'
 import BasketballGame from './BasketballGame.vue'
 import FiringRangeGame from './FiringRangeGame.vue'
@@ -971,36 +976,25 @@ defineExpose({ readState })
         <button type="button" class="glass-button park-button park-touch-button park-touch-sprint" aria-label="Sprint"
           :disabled="movementBlocked" @pointerdown.prevent="holdSprint" @pointerup="releaseSprint"
           @pointercancel="releaseSprint" @lostpointercapture="releaseSprint">
-          <svg class="park-control-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M15.5 13.5c1.5-.1 2.5-1.7 3.4-3.4 1-1.9.7-3.6-.8-4-1.6-.3-3.1 1.2-3.7 3-.6 1.8-.3 4.5 1.1 4.4zM15.4 16l-.4 1.9M8.5 16.5c1.5-.1 2.5-1.7 3.4-3.4 1-1.9.7-3.6-.8-4-1.6-.3-3.1 1.2-3.7 3-.6 1.8-.3 4.5 1.1 4.4zM8.4 19l-.4 1.8M3 8l4-4M4 13l1.5-1.5M10 6.5l2-2" />
-          </svg>
+          <img class="park-touch-icon" :src="sprintIcon" alt="" draggable="false" />
         </button>
         <button type="button" class="glass-button park-button park-touch-button park-touch-interact" aria-label="Interact"
           :disabled="!prompt || reconnecting" @click="interact">
-          <svg class="park-control-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M8 13V6a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v5-2a1.5 1.5 0 0 1 3 0v7a6 6 0 0 1-6 6h-1a5 5 0 0 1-4-2l-4.5-5.5a1.6 1.6 0 0 1 2.4-2.1L8 13z" />
-          </svg>
+          <img class="park-touch-icon" :src="interactIcon" alt="" draggable="false" />
         </button>
         <button v-if="touchMelee" type="button" class="glass-button park-button park-touch-button park-touch-attack"
           aria-label="Attack closest model" :disabled="!meleeTargetId"
           @pointerup="isTouchReleaseInButton($event) && attackClosest()" @click="$event.pointerType !== 'touch' && attackClosest()">
-          <svg class="park-control-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 20a1.4 1.4 0 0 0 2 0l5-5-2-2-5 5a1.4 1.4 0 0 0 0 2zM7 12l5 5m-3-3 7-2 5-9-9 5-2 7" />
-          </svg>
+          <img class="park-touch-icon" :src="attackIcon" alt="" draggable="false" />
         </button>
         <button type="button" class="glass-button park-button park-touch-button park-touch-wheel" aria-label="Actions" aria-haspopup="dialog"
           :disabled="!canAct || !artReady || reconnecting" @click="toggleActions">
-          <svg class="park-control-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="5" r="2.8" />
-            <path d="M12 8v7m-4 6 4-6 4 6M7 13l5-3 5 3" />
-          </svg>
+          <img class="park-touch-icon" :src="actionsIcon" alt="" draggable="false" />
         </button>
         <button ref="scoreboardButton" type="button" class="glass-button park-button park-touch-button park-touch-scoreboard" aria-label="Scoreboard"
           aria-haspopup="dialog" :aria-expanded="playerListOpen === 'touch'" :disabled="!state || state.matchEnded || reconnecting"
           @click="toggleTouchScoreboard">
-          <svg class="park-control-icon" viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 20v-9h6m0 9V6h6v14m0-6h6v6H3m8-11 1-1v4" />
-          </svg>
+          <img class="park-touch-icon" :src="scoreboardIcon" alt="" draggable="false" />
         </button>
       </div>
     </footer>
@@ -2202,7 +2196,13 @@ defineExpose({ readState })
     backdrop-filter: none;
   }
 
-  .park-touch-button .park-control-icon { width: 26px; height: 26px; }
+  .park-touch-icon {
+    display: block;
+    width: 75%;
+    aspect-ratio: 1;
+    object-fit: contain;
+    pointer-events: none;
+  }
 
   .park-lifecycle { bottom: calc(var(--park-inventory-size) + var(--park-inventory-inset) + 6px); }
 }
