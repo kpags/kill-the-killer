@@ -13,9 +13,14 @@ const playerShadowColors = ['#ff7096', '#ffd568', '#8cefaf', '#74dfff', '#b69bff
 const narrowSceneWidth = areas[0].width
 const narrowViewport = window.matchMedia('(max-width: 640px)')
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
-const feedbackColors = { rating: '#ffffff', stun: '#ffe452', 'target-killed': '#ffffff', 'not-the-target': '#ff9f43', information: '#ffffff' }
+const feedbackColors = {
+  rating: '#ffffff', stun: '#ffe452', 'target-killed': '#ffffff', 'not-the-target': '#ff9f43',
+  information: '#ffffff', antidote: '#BCFF47', helmet: '#96F5FF', dodge: '#96F5FF',
+}
+const perkFeedbackKinds = new Set(['antidote', 'helmet', 'dodge'])
 const outlinePadding = 22
 const penaltyGlowColor = '#ff1737'
+const penaltyOutlineWidth = 4
 const playerOutlineColor = '#ffffff'
 const playerOutlineWidth = 3
 const meleeOutlineColor = '#FF735C'
@@ -32,7 +37,7 @@ function instinctColor({ prey, predator, intensity }, now) {
 }
 
 function paintFeedback(ctx, feedback, head, now, width) {
-  const hasInformation = feedback.some(({ kind }) => kind === 'information')
+  const hasInformation = feedback.some(({ kind }) => kind === 'information' || perkFeedbackKinds.has(kind))
   const hasTwoLines = feedback.some(({ kind, points }) => kind === 'target-killed' || points != null)
   const stackSpacing = hasTwoLines ? 42 : hasInformation ? 22 : 16
   let feedbackTop = null
@@ -40,9 +45,11 @@ function paintFeedback(ctx, feedback, head, now, width) {
   ctx.textBaseline = 'middle'
   ctx.lineJoin = 'round'
   ctx.strokeStyle = '#000'
+  const filter = ctx.filter
   for (const [index, { kind, text, startedAt, points }] of feedback.entries()) {
     const age = Math.max(0, now - startedAt)
     const information = kind === 'information'
+    const perkFeedback = perkFeedbackKinds.has(kind)
     const duration = information ? gameplayFeedbackMs : combatFeedbackDuration(kind)
     if (age >= duration) continue
     const targetKilled = kind === 'target-killed'
@@ -57,9 +64,11 @@ function paintFeedback(ctx, feedback, head, now, width) {
     const y = Math.max(12, top - stack - (scoredKill ? lineSpacing : 0))
     if (targetKilled || hasInformation) feedbackTop = Math.min(feedbackTop ?? Infinity, y - 15)
     ctx.font = targetKilled ? '800 18px system-ui, sans-serif' : '800 15px system-ui, sans-serif'
-    ctx.lineWidth = targetKilled ? 10 : information ? 6 : 3
+    // The fill covers the inner half of a centered stroke.
+    ctx.lineWidth = targetKilled ? 10 : information ? 6 : perkFeedback ? 4 : 3
     ctx.globalAlpha = targetKilled || information ? Math.min(1, (duration - age) / combatCueFadeMs) : 1 - progress
     ctx.fillStyle = feedbackColors[kind]
+    ctx.filter = perkFeedback ? 'none' : filter
     const maxTextWidth = Math.max(1, width - ctx.lineWidth - 4)
     const textWidth = Math.min(maxTextWidth, Math.max(...lines.map((line) => ctx.measureText(line).width)))
     const inset = (textWidth + ctx.lineWidth) / 2 + 2
@@ -67,6 +76,7 @@ function paintFeedback(ctx, feedback, head, now, width) {
     for (const [lineIndex, line] of lines.entries()) ctx.strokeText(line, x, y + lineIndex * lineSpacing, maxTextWidth)
     for (const [lineIndex, line] of lines.entries()) ctx.fillText(line, x, y + lineIndex * lineSpacing, maxTextWidth)
   }
+  ctx.filter = filter
   return feedbackTop
 }
 
@@ -332,12 +342,12 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     ctx.drawImage(outline.canvas, -80 - outline.padding, -footRow - outline.padding)
   }
 
-  function paintPenaltyGlow(actor, strength) {
+  function paintPenaltyGlow(actor, strength, radius) {
     ctx.save()
-    ctx.globalAlpha = actor.opacity * strength
+    ctx.globalAlpha *= strength
     ctx.shadowColor = penaltyGlowColor
     ctx.shadowBlur = 12
-    paintOutline(actor, penaltyGlowColor, 8)
+    paintOutline(actor, penaltyGlowColor, radius)
     ctx.restore()
   }
 
@@ -479,13 +489,15 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       const impactPose = actor.poisonImpact?.pose ?? 'head-hit'
       const impactAtlas = art[`${actor.color}-${impactPose}`]
       const reacting = impactAge >= 0 && impactAge < impactAtlas.duration
-      const pose = reacting ? impactPose : actor.pose
+      const helmetReacting = !actor.combat && actor.helmetReaction?.endsAt > serverNow
+      const pose = reacting ? impactPose : helmetReacting ? 'pre-stun' : actor.pose
       const isSeated = pose === 'sit'
-      const atlas = reacting ? impactAtlas : art[`${actor.color}-${pose}`]
+      const atlas = art[`${actor.color}-${pose}`]
       const playbackRate = actor.pose === 'talk' || actor.pose.startsWith('phone-') ? crowdPlaybackRate : 1
       let age = (time - poseTime) * playbackRate
       if (reacting) age = impactAge
       else if (actor.combat) age = (serverNow - actor.combat.startedAt) * combatPlaybackRate(pose)
+      else if (helmetReacting) age = serverNow - actor.helmetReaction.startedAt
       else if (actor.actionStartedAt != null) age = serverNow - actor.actionStartedAt
       const frame = frameAt(atlas, age, actor.oneShot || oneShotPoses.has(pose))
       const seatOffset = isSeated ? silhouette(atlas, frame).seatOffset * modelScale : 0
@@ -575,7 +587,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       const glowUntil = actor.id === playerId ? state.penaltyUntil : actor.penaltyGlowUntil
       if (glowUntil > serverNow) {
         ctx.filter = 'none'
-        paintPenaltyGlow(actor, penaltyGlowStrength(glowUntil, serverNow))
+        paintPenaltyGlow(actor, penaltyGlowStrength(glowUntil, serverNow), penaltyOutlineWidth * mapPixelsPerCssPixel / modelScale)
       }
       if (actor.exposed) paintOutline(actor, '#ffd070', 3 * mapPixelsPerCssPixel / modelScale)
       if (actor.id === playerId) {
@@ -664,7 +676,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       ctx.scale(preview.facing * preview.scale, preview.scale)
       if (penaltyActive) {
         ctx.filter = 'none'
-        paintPenaltyGlow(preview, penaltyGlowStrength(state.penaltyUntil, serverNow))
+        paintPenaltyGlow(preview, penaltyGlowStrength(state.penaltyUntil, serverNow), penaltyOutlineWidth * mapPixelsPerCssPixel / preview.scale)
       }
       paintOutline(preview, playerOutlineColor, playerOutlineWidth * mapPixelsPerCssPixel / preview.scale)
       paintFrame(ctx, preview.atlas, preview.frame, -80, -footRow)

@@ -45,6 +45,12 @@ function addCombatFeedback(actor, kind, text, now, { points, subject = actor } =
   actor.combatFeedback = feedback
 }
 
+function addPerkFeedback(game, victim, attackerId, kind, text, now) {
+  addCombatFeedback(victim, kind, text, now)
+  const attacker = game.players.get(attackerId)
+  if (attacker) addCombatFeedback(attacker, kind, text, now, { subject: victim })
+}
+
 function applyNpcPenalty(game, actor, now) {
   if (game.modeId === 'Hitman') actor.penalties++
   actor.penaltyUntil = now + npcPenaltyMs
@@ -199,12 +205,15 @@ function recordPlayerStun(game, actor, victim, now, defensive) {
 function helmetBlocksStun(game, victim, attackerId, now) {
   if (!hasPerk(victim, 'helmet') || game.targets.get(victim.id) !== attackerId || game.random() >= 0.3) return false
   flashPerk(victim, 'helmet', now)
+  victim.helmetReaction = { startedAt: now, endsAt: now + animationDuration(victim.color, 'pre-stun') }
+  addPerkFeedback(game, victim, attackerId, 'helmet', 'Helmet Perk', now)
   return true
 }
 
-function dodgeAttack(game, victim, now) {
+function dodgeAttack(game, victim, attackerId, now) {
   if (!hasPerk(victim, 'dodgeball_artist') || game.random() >= 0.25) return false
   flashPerk(victim, 'dodgeball_artist', now)
+  addPerkFeedback(game, victim, attackerId, 'dodge', 'Dodged 😆', now)
   return true
 }
 
@@ -236,7 +245,7 @@ function advanceProjectiles(game, now) {
     if (now >= shot.hitAt) {
       shot.resolved = true
       const rock = shot.itemId === rockItem
-      if (!targetInArea || (!rock && victim.poison) || dodgeAttack(game, victim, shot.hitAt)) return now < keepUntil
+      if (!targetInArea || (!rock && victim.poison) || dodgeAttack(game, victim, shot.attackerId, shot.hitAt)) return now < keepUntil
       if (rock) stunWithRock(game, shot, victim)
       else {
         const approach = Math.sign(shot.from.x - shot.to.x)
@@ -260,7 +269,7 @@ function advanceProjectiles(game, now) {
       if (isTarget && hasPerk(victim, 'antidote') && game.random() < 0.5) {
         victim.poison = null
         flashPerk(victim, 'antidote', endsAt)
-        addCombatFeedback(victim, 'information', 'Antidote saved you', endsAt)
+        addPerkFeedback(game, victim, attackerId, 'antidote', 'Antidote Applied', endsAt)
         continue
       }
       killModel(game, victim, { actor, isTarget, killerName, killerColor, covert }, endsAt)
@@ -315,7 +324,7 @@ export function attackInPark(game, playerId, actorId, now, itemId) {
   actor.facing = Math.sign(victim.x - actor.x) || actor.facing
   beginCombat(actor, lethal ? 'kill' : 'punch', now)
   if (range > attackRange && !inAttackRange(actor, victim, attackRange)) flashPerk(actor, 'gomu_gomu', now)
-  if (dodgeAttack(game, victim, now)) return
+  if (dodgeAttack(game, victim, actor.id, now)) return
   if (lethal) {
     killModel(game, victim, { actor, isTarget, killerName: actor.name, killerColor: actor.color }, now)
   } else if (!helmetBlocksStun(game, victim, actor.id, now)) {
@@ -336,7 +345,7 @@ function respawn(game, actor, now) {
   releaseActivity(actor)
   Object.assign(actor, {
     area, ...randomGroundPoint(areas[area], game.random),
-    life: 'alive', pose: 'idle', mode: 'free', combat: null,
+    life: 'alive', pose: 'idle', mode: 'free', combat: null, helmetReaction: null,
     vanishesAt: null, respawnAt: null, respawnedAt: now, stamina: 100, profile: profileBarSize, profileHideMs: 0,
     recoveryMs: 0, exhausted: false, generation: (actor.generation ?? 0) + 1,
     gluttonyServings: 0, gluttonyUntil: 0, intimidatedUntil: 0, assassinRevealUntil: 0, perkUseUntil: {},

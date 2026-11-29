@@ -1,9 +1,13 @@
+import { xrayVisionPerk } from '../shared/perks.js'
+
 const images = import.meta.glob('../assets/images/perks/*.png', { eager: true, import: 'default', query: '?url' })
 
 export function perkIcon(perk) {
-  return perk && images[`../assets/images/perks/${perk.replaceAll(' ', '_')}.png`]
+  const filename = perk === xrayVisionPerk ? 'x-ray_vision' : perk
+  return filename && images[`../assets/images/perks/${filename}.png`]
 }
 
 export function perkName(perk) {
-  return perk?.replace('x-ray', 'X-Ray').split(/[_ ]/).map((part) => part[0].toUpperCase() + part.slice(1)).join(' ')
+  if (perk === xrayVisionPerk) return 'X-Ray Vision'
+  return perk?.split('_').map((part) => part[0].toUpperCase() + part.slice(1)).join(' ')
 }

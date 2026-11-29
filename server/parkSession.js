@@ -14,7 +14,7 @@ import { smokeObscuredUntil, useSmokeInPark } from './parkSmoke.js'
 import { recordHidingExit } from './parkHiding.js'
 import { isBasketballSpot, simulateBasketballShot } from '../shared/basketball.js'
 import { isFiringRangeSpot, rangeAttempts, rangeCoordinate, rangePoints, rangeResultMs, rangeShotDelayMs } from '../shared/firingRange.js'
-import { hasPerk, normalizePerkSlots } from '../shared/perks.js'
+import { hasPerk, normalizePerkSlots, xrayVisionPerk } from '../shared/perks.js'
 import { checkXray, finishGluttonyServing, resetXray, xrayView } from './parkPerks.js'
 
 const staminaLimit = 100
@@ -270,7 +270,7 @@ export function interactInPark(game, playerId, now) {
     actor.mode = 'hide'
     actor.pose = 'idle'
     actor.hideUntil = now + hideLimit
-    actor.assassinReady = hasPerk(actor, 'assassin') && game.random() < 0.1
+    actor.assassinReady = hasPerk(actor, 'assassin') && game.random() < 0.3
   } else if (seat) {
     actor.mode = 'sit'
     actor.pose = 'sit'
@@ -509,7 +509,7 @@ export function parkView(game, playerId, now) {
     predator_instincts: instincts?.some(({ predator }) => predator),
     gluttony: actor.gluttonyUntil > now,
     assassin: actor.mode === 'hide' && actor.assassinReady,
-    'x-ray vision': Boolean(xrayReveal),
+    [xrayVisionPerk]: Boolean(xrayReveal),
   }
   const activePerks = !game.result && isLiving(actor)
     ? actor.perks.filter((perk) => perk && (active[perk] || actor.perkUseUntil?.[perk] > now))
@@ -584,7 +584,8 @@ export function parkView(game, playerId, now) {
     hidingMs: Math.ceil(Math.max(0, actor.hideUntil - now)),
     hidingCooldownMs: Math.max(0, Math.ceil(actor.hideReadyAt - now)),
     actors: actors.map(({ id, color, area: actorArea, x, y, facing, pose, mode, animationOffset, actionStartedAt,
-      life, combat, vanishesAt, generation, poison, rockStunnedUntil, penaltyUntil: modelPenaltyUntil, assassinRevealUntil }) => ({
+      life, combat, vanishesAt, generation, poison, rockStunnedUntil, helmetReaction,
+      penaltyUntil: modelPenaltyUntil, assassinRevealUntil }) => ({
       id, color, area: actorArea, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10,
       facing, pose, hidden: mode === 'hide', animationOffset, life: life ?? 'alive',
       combat: combat ? { startedAt: combat.startedAt, endsAt: combat.endsAt } : null,
@@ -593,6 +594,7 @@ export function parkView(game, playerId, now) {
       ...(modelPenaltyUntil > now ? { penaltyGlowUntil: modelPenaltyUntil } : {}),
       ...(id !== playerId && assassinRevealUntil > now && isLiving({ life }) ? { exposed: true } : {}),
       ...(poison ? { poisonedAt: poison.hitAt, poisonedUntil: poison.endsAt, poisonImpact: poison.impact } : {}),
+      ...(helmetReaction?.endsAt > now && isLiving({ life }) ? { helmetReaction } : {}),
       ...(rockStunnedUntil > now && (!life || life === 'alive') ? {
         pose: 'stun', groundPose: pose, combat: { startedAt: rockStunnedUntil - stunMs, endsAt: rockStunnedUntil }, oneShot: undefined,
       } : {}),

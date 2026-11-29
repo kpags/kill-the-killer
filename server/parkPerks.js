@@ -1,4 +1,4 @@
-import { hasPerk } from '../shared/perks.js'
+import { hasPerk, xrayVisionPerk } from '../shared/perks.js'
 import { isLiving } from '../shared/combat.js'
 import { areas } from '../shared/park.js'
 
@@ -10,14 +10,14 @@ export function flashPerk(actor, perk, now, duration = 1200) {
 }
 
 export function resetXray(actor, now) {
-  if (!hasPerk(actor, 'x-ray vision')) return
+  if (!hasPerk(actor, xrayVisionPerk)) return
   actor.xrayArea = actor.area
   actor.xrayCheckAt = now + xrayIntervalMs
   actor.xrayReveal = null
 }
 
 export function checkXray(game, actor, now) {
-  if (!hasPerk(actor, 'x-ray vision')) return
+  if (!hasPerk(actor, xrayVisionPerk)) return
   if (actor.xrayArea !== actor.area) resetXray(actor, now)
   if (now < actor.xrayCheckAt || !areas[actor.area].spots.some(({ hiding }) => hiding)) return
   actor.xrayCheckAt = now + xrayIntervalMs

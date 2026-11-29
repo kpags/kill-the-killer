@@ -9,8 +9,8 @@
     "prey_instincts": "When just standing or sitting, show the killer with blinking black color on their character. The closer the killer is, the intensity of the blinking will be.",
     "predator_instincts": "When just standing or sitting, show the assigned target with blinking red color on their characer. The closer the target is, the intensity of the blinking will be.",
     "dodgeball_artist": "25% to dodge an attack from range or melee item.",
-    "x-ray vision": "When in an area with hiding areas, every 10 seconds in the area, a 25% chance to reveal the player in a hiding area if any.",
+    "x_ray_vision": "When in an area with hiding areas, every 10 seconds in the area, a 25% chance to reveal the player in a hiding area if any.",
     "intimidation": "Players near the target after successfully killing it will have a heavy vignette and foggy effects to their POV for 3 seconds.",
     "gluttony": "When consuming 5 straight foods or drinks, enter rage mode for 10 seconds where killing NPCs will not result to penalty.",
-    "assassin": "Entering a hiding spot gives a 10% chance to fire the Poisoned Blowgun while still hidden. These shots bypass the NPC penalty. After firing from hiding, your current area is revealed to everyone for 5 seconds after you exit."
+    "assassin": "Entering a hiding spot gives a 30% chance to fire the equipped range item while still hidden. After firing from hiding, your current area is revealed to everyone for 5 seconds after you exit."
 }

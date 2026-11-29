@@ -25,6 +25,8 @@ test('perk slots reject unknown and duplicate perks and cap the loadout at two',
   assert.deepEqual(normalizePerkSlots(['gas_mask', 'gas_mask', 'helmet']), ['gas_mask', null])
   assert.deepEqual(normalizePerkSlots(['constructor', 'roller_skates']), [null, 'roller_skates'])
   assert.deepEqual(normalizePerkSlots(['helmet', 'athletic', 'gomu_gomu']), ['helmet', 'athletic'])
+  assert.deepEqual(normalizePerkSlots(['x-ray vision', 'helmet']), ['x_ray_vision', 'helmet'])
+  assert.deepEqual(normalizePerkSlots(['x_ray_vision', 'x-ray vision']), ['x_ray_vision', null])
   assert.deepEqual(normalizePerkSlots('helmet'), [null, null])
 })
 
@@ -72,7 +74,7 @@ test('Gomu Gomu reaches 44 map pixels and Gas Mask lets the wearer attack throug
 
 test('Extra Ammo sets the next cooldown and Antidote resolves only when lethal poison expires', () => {
   for (const roll of [0.24, 0.25, 0.5]) {
-    const { game, a, b } = match(['extra_ammo'], ['antidote'], roll)
+    const { game, a, b, c } = match(['extra_ammo'], ['antidote'], roll)
     equipParkItem(game, a.id, blowgunItem)
     assert.equal(attackInPark(game, a.id, b.id, 0), undefined)
     const cooldown = roll < 0.25 ? 3000 : blowgunCooldownMs
@@ -89,6 +91,15 @@ test('Extra Ammo sets the next cooldown and Antidote resolves only when lethal p
     assert.equal(b.life, roll < 0.5 ? 'alive' : 'dying')
     assert.equal(a.kills, roll < 0.5 ? 0 : 1)
     assert.deepEqual(parkView(game, b.id, hitAt + poisonMs).activePerks, roll < 0.5 ? ['antidote'] : [])
+    const applied = { kind: 'antidote', text: 'Antidote Applied', startedAt: hitAt + poisonMs }
+    if (roll < 0.5) {
+      assert.deepEqual(parkView(game, b.id, applied.startedAt).combatFeedback, [applied])
+      assert.deepEqual(parkView(game, a.id, applied.startedAt).combatFeedback, [{ ...applied, actorId: b.id }])
+    } else {
+      assert.equal(parkView(game, b.id, applied.startedAt).combatFeedback, undefined)
+      assert.ok(!parkView(game, a.id, applied.startedAt).combatFeedback.some(({ kind }) => kind === 'antidote'))
+    }
+    assert.equal(parkView(game, c.id, applied.startedAt).combatFeedback, undefined)
   }
 })
 
@@ -99,7 +110,7 @@ test('Helmet only blocks punches and Rock stuns from the assigned target of the 
       { target: 'a', roll: 0.3, blocked: false },
       { target: 'c', roll: 0, blocked: false },
     ]) {
-      const { game, a, b } = match([], ['helmet'], roll)
+      const { game, a, b, c } = match([], ['helmet'], roll)
       game.targets.set(a.id, 'c')
       game.targets.set(b.id, target)
       equipParkItem(game, a.id, item)
@@ -108,7 +119,28 @@ test('Helmet only blocks punches and Rock stuns from the assigned target of the 
       if (item === rockItem) advanceParkCombat(game, at)
       assert.equal(Boolean(b.combat), !blocked)
       assert.equal(a.profile, blocked ? 33 : 23)
-      assert.deepEqual(parkView(game, b.id, at).activePerks, blocked ? ['helmet'] : [])
+      const view = parkView(game, b.id, at)
+      const reaction = view.actors.find(({ id }) => id === b.id).helmetReaction
+      assert.deepEqual(view.activePerks, blocked ? ['helmet'] : [])
+      if (blocked) {
+        const endsAt = at + animationDuration(b.color, 'pre-stun')
+        const feedback = { kind: 'helmet', text: 'Helmet Perk', startedAt: at }
+        assert.deepEqual(reaction, { startedAt: at, endsAt })
+        assert.equal(view.victimCue, undefined)
+        assert.equal(game.targets.get(b.id), a.id)
+        assert.deepEqual(view.combatFeedback, [feedback])
+        assert.deepEqual(parkView(game, a.id, at).combatFeedback, [{ ...feedback, actorId: b.id }])
+        assert.equal(parkView(game, c.id, at).combatFeedback, undefined)
+        const startX = b.x
+        setParkInput(b, { x: 1, y: 0, sprint: false }, at + 50)
+        stepPark(game, 50, at + 50)
+        assert.ok(b.x > startX)
+        assert.equal(parkView(game, b.id, endsAt).actors.find(({ id }) => id === b.id).helmetReaction, undefined)
+        assert.equal(b.combat, null)
+      } else {
+        assert.equal(reaction, undefined)
+        assert.equal(view.combatFeedback, undefined)
+      }
     }
   }
 })
@@ -136,20 +168,29 @@ test('Instincts cue only visible opponents privately while the wearer stands or 
 test('Dodgeball Artist can dodge melee, blowgun or Rock attacks at the point of impact', () => {
   for (const item of ['fist', blowgunItem, rockItem]) {
     for (const roll of [0.249, 0.25]) {
-      const { game, a, b } = match([], ['dodgeball_artist'], roll)
+      const { game, a, b, c } = match([], ['dodgeball_artist'], roll)
       equipParkItem(game, a.id, item)
       assert.equal(attackInPark(game, a.id, b.id, 50), undefined)
       const hitAt = game.projectiles[0]?.hitAt ?? 50
       advanceParkCombat(game, hitAt)
       const affected = item === blowgunItem ? b.poison : b.combat
       assert.equal(Boolean(affected), roll >= 0.25)
-      assert.deepEqual(parkView(game, b.id, hitAt).activePerks, roll < 0.25 ? ['dodgeball_artist'] : [])
+      const view = parkView(game, b.id, hitAt)
+      assert.deepEqual(view.activePerks, roll < 0.25 ? ['dodgeball_artist'] : [])
+      if (roll < 0.25) {
+        const feedback = { kind: 'dodge', text: 'Dodged 😆', startedAt: hitAt }
+        assert.deepEqual(view.combatFeedback, [feedback])
+        assert.deepEqual(parkView(game, a.id, hitAt).combatFeedback, [{ ...feedback, actorId: b.id }])
+        assert.equal(parkView(game, c.id, hitAt).combatFeedback, undefined)
+      } else {
+        assert.equal(view.combatFeedback, undefined)
+      }
     }
   }
 })
 
 test('X-Ray Vision waits ten seconds after entering an area and reveals a hiding player privately', () => {
-  const { game, a, b, c } = match(['x-ray vision'])
+  const { game, a, b, c } = match(['x_ray_vision'])
   stepPark(game, 1, 1)
   Object.assign(a, { area: 3, x: 415, y: 273 })
   Object.assign(b, { area: 3, x: 435, y: 273 })
@@ -160,7 +201,7 @@ test('X-Ray Vision waits ten seconds after entering an area and reveals a hiding
   assert.equal(parkView(game, a.id, 10249).xrayReveal, undefined)
   stepPark(game, 50, 10250)
   assert.deepEqual(parkView(game, a.id, 10250).xrayReveal, { color: b.color, facing: b.facing, spotId: 'hide-A' })
-  assert.deepEqual(parkView(game, a.id, 10250).activePerks, ['x-ray vision'])
+  assert.deepEqual(parkView(game, a.id, 10250).activePerks, ['x_ray_vision'])
   assert.equal(parkView(game, c.id, 10250).xrayReveal, undefined)
   assert.equal(parkView(game, a.id, 10250).actors.some(({ id }) => id === b.id), false)
   assert.match(attackInPark(game, a.id, b.id, 10250), /unavailable/)
@@ -212,12 +253,12 @@ test('Gluttony needs five consecutive completed servings and waives NPC penaltie
 })
 
 test('Assassin fires a private blowgun trace without leaving hiding and exposes the shooter only after exit', () => {
-  for (const roll of [0.099, 0.1]) {
+  for (const roll of [0.299, 0.3]) {
     const { game, a, b, c } = match(['assassin'], [], roll)
     Object.assign(a, { area: 3, x: 435, y: 273 })
     Object.assign(b, { area: 3, x: 484, y: 273 })
     Object.assign(c, { area: 3, x: 310, y: 280 })
-    const active = roll < 0.1
+    const active = roll < 0.3
     equipParkItem(game, a.id, blowgunItem)
     assert.equal(interactInPark(game, a.id, 500), undefined)
     assert.deepEqual(parkView(game, a.id, 500).activePerks, active ? ['assassin'] : [])
@@ -240,9 +281,9 @@ test('Assassin fires a private blowgun trace without leaving hiding and exposes 
 })
 
 test('Assassin exposure tracks the shooter across areas without applying the NPC penalty for a covert kill', () => {
-  for (const roll of [0.099, 0.1]) {
+  for (const roll of [0.299, 0.3]) {
     const { game, a, b, c } = match(['assassin'], [], roll)
-    const covert = roll < 0.1
+    const covert = roll < 0.3
     Object.assign(a, { area: 3, x: 435, y: 273 })
     Object.assign(b, { area: 3, x: 320, y: 280 })
     Object.assign(c, { area: 4, x: 250, y: 280 })
