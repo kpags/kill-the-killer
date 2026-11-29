@@ -396,6 +396,38 @@ test('authored spots provide seating, dancing, a firing range, and a timed priva
   stepPark(game, 50, 10010)
   assert.equal(player.mode, 'free')
   assert.equal(parkView(game, '1', 10010).actors.length, 2)
+  assert.equal(parkView(game, player.id, 10010).hidingCooldownMs, 5000)
+  assert.equal(interactInPark(game, player.id, 15009), 'You can hide again in 1s.')
+  assert.equal(interactInPark(game, player.id, 15010), undefined)
+  assert.equal(player.mode, 'hide')
+})
+
+test('leaving hiding starts a personal cooldown shared by all hiding spots', () => {
+  const game = createEmptyPark(roster())
+  const [player, other] = game.players.values()
+  Object.assign(player, { area: 3, x: 435, y: 273 })
+  Object.assign(other, { area: 3, x: 435, y: 273 })
+  assert.equal(interactInPark(game, player.id, 100), undefined)
+  assert.equal(interactInPark(game, player.id, 150), undefined)
+  assert.equal(parkView(game, player.id, 150).hidingCooldownMs, 5000)
+  assert.equal(parkView(game, other.id, 150).hidingCooldownMs, 0)
+  assert.equal(interactInPark(game, other.id, 200), undefined)
+  assert.equal(other.mode, 'hide')
+
+  Object.assign(player, { x: 475 })
+  assert.equal(parkView(game, player.id, 250).spotId, 'hide-B')
+  assert.equal(interactInPark(game, player.id, 250), 'You can hide again in 5s.')
+  assert.equal(player.mode, 'free')
+  Object.assign(player, { x: 214, y: 275 })
+  assert.equal(interactInPark(game, player.id, 300), undefined)
+  assert.equal(player.mode, 'dance')
+  assert.equal(interactInPark(game, player.id, 400), undefined)
+
+  Object.assign(player, { x: 475, y: 273 })
+  assert.equal(interactInPark(game, player.id, 5149), 'You can hide again in 1s.')
+  assert.equal(parkView(game, player.id, 5150).hidingCooldownMs, 0)
+  assert.equal(interactInPark(game, player.id, 5150), undefined)
+  assert.equal(player.mode, 'hide')
 })
 
 test('food and drinks restore 10 stamina once per interaction and play shared consumption animations', () => {

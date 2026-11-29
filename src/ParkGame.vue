@@ -151,6 +151,8 @@ const targetSprite = computed(() => {
 })
 const spot = computed(() => area.value?.spots.find(({ id }) => id === props.state?.spotId))
 const hidden = computed(() => props.state?.mode === 'hide')
+const hideCooldown = computed(() => !hidden.value && spot.value?.hiding
+  ? Math.ceil((props.state.hidingCooldownMs ?? 0) / 1000) : 0)
 const inspecting = computed(() => props.state?.mode === 'inspect' && spot.value)
 const playingActivity = computed(() => Boolean(props.state?.basketball || props.state?.firingRange))
 const alive = computed(() => props.state?.life === 'alive')
@@ -185,7 +187,7 @@ const prompt = computed(() => {
     default: {
       const nearby = spot.value
       if (!nearby) return props.state?.mode === 'action' ? 'Stop action' : null
-      if (nearby.hiding) return 'Hide'
+      if (nearby.hiding) return hideCooldown.value ? `Hide available in ${hideCooldown.value}s` : 'Hide'
       if (nearby.consumptionPose === 'drink') return 'Drink'
       if (nearby.consumptionPose === 'consume') return nearby.consumable ? nearby.name : 'Eat'
       if (nearby.type.main === 'sitting') return 'Sit'
@@ -255,7 +257,7 @@ function showGameplayNotice(text) {
 
 async function interact() {
   if (pauseScreen.value || actionsOpen.value || inventoryOpen.value || activeCommand || props.reconnecting
-    || (!prompt.value && !playingActivity.value)) return
+    || hideCooldown.value || (!prompt.value && !playingActivity.value)) return
   activeCommand = true
   release()
   try {
@@ -826,6 +828,7 @@ function readState() {
     basketball: props.state?.basketball,
     firingRange: props.state?.firingRange,
     hidingMs: props.state?.hidingMs,
+    hidingCooldownMs: props.state?.hidingCooldownMs,
     actors: props.state?.actors ?? [],
     fadedForeground,
     reconnecting: props.reconnecting,
@@ -938,7 +941,7 @@ defineExpose({ readState })
         <button type="button" class="glass-button park-button" @click="interact">Close</button>
       </section>
       <div v-else-if="prompt && artReady" ref="overheadPrompt" class="park-prompt" :class="{ 'park-hidden': hidden }">
-        <kbd>E</kbd><span class="park-touch-label">Interact</span><span>{{ prompt }}</span>
+        <kbd v-if="!hideCooldown">E</kbd><span v-if="!hideCooldown" class="park-touch-label">Interact</span><span>{{ prompt }}</span>
       </div>
       <section v-if="lifecycleNotice" class="park-lifecycle" aria-label="Match status">
         <strong role="status">{{ lifecycleNotice }}</strong>
@@ -979,7 +982,7 @@ defineExpose({ readState })
           <img class="park-touch-icon" :src="sprintIcon" alt="" draggable="false" />
         </button>
         <button type="button" class="glass-button park-button park-touch-button park-touch-interact" aria-label="Interact"
-          :disabled="!prompt || reconnecting" @click="interact">
+          :disabled="!prompt || Boolean(hideCooldown) || reconnecting" @click="interact">
           <img class="park-touch-icon" :src="interactIcon" alt="" draggable="false" />
         </button>
         <button v-if="touchMelee" type="button" class="glass-button park-button park-touch-button park-touch-attack"

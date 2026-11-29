@@ -3,11 +3,12 @@ import { animationDuration, blowgunFlightMs, blowgunItem,
   blowgunTraceFadeMs, blowgunWindupMs, combatFeedbackDuration, deathFadeMs, equippedAttackRange, inAttackRange, isLiving,
   isRockStunned, itemCooldownMs, npcPenaltyMs, penaltyNoticeLimit, poisonMs, respawnDelayMs, rockFlightMs, rockItem, rockWindupMs,
   stunMs, targetSearchMs, victimCueEndsAt } from '../shared/combat.js'
-import { adjustProfile, hideTransitionMs, profileBarSize, profileKillAward } from '../shared/profile.js'
+import { adjustProfile, profileBarSize, profileKillAward } from '../shared/profile.js'
 import { queueNpcPanic } from './parkNpcs.js'
 import { finishHitmanMatch, resolveLastManStanding } from './parkMatch.js'
 import { queueParkSound, setPenaltySound } from './parkSounds.js'
 import { smokeObscuredUntil } from './parkSmoke.js'
+import { recordHidingExit } from './parkHiding.js'
 import inventory from '../data/inventory.json' with { type: 'json' }
 
 const stopped = { x: 0, y: 0, sprint: false, until: 0 }
@@ -92,7 +93,7 @@ function releaseActivity(actor) {
 }
 
 function beginCombat(actor, pose, now, extra = {}) {
-  if (actor.mode === 'hide') actor.profileHideMs += hideTransitionMs
+  recordHidingExit(actor, now)
   releaseActivity(actor)
   actor.mode = 'combat'
   actor.pose = pose

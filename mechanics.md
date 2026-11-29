@@ -117,6 +117,7 @@ Each guide matches its own template's dimensions. The areas use different image 
 
 - **NPC spawn spots.** Each blue marker spawns one to three NPCs, chosen randomly. A lone NPC faces left or right at random and loops one randomly selected `phone_surfing` animation. Groups stand close together in distinct colors and loop all three talking clips. Two talkers always face each other. In groups of three, the outer two face inward and the middle talker faces left or right at random. Both animations play at 80% of their source speed.
 - **Hiding limit.** Players can stay in a hiding spot for up to 10 seconds. When the timer expires, the player automatically exits the spot. This prevents camping.
+- **Hiding cooldown.** Leaving hiding starts a five-second cooldown for that player across all hiding spots. It applies to manual exits, automatic exits, and exits caused by combat. The interaction prompt shows the remaining time near a hiding spot.
 - **Hiding preview.** Only the hiding player sees their translucent model inside the spot. The preview stands when the spot is taller than the area's standing model. It sits when the spot is the same height or shorter.
 
 ## Park
@@ -151,7 +152,7 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - Nearby interaction prompts show **Sit**, **Hide**, **Dance**, or **Inspect** above the local player's head, with **E** on keyboard layouts or **Interact** on touch layouts. While hidden, the exit prompt and countdown appear above the player's hiding position. The inspection panel displays the interaction's name and details.
 - Gameplay messages such as a full bench or blocked action rise above the local player's model in white text with a thick black outline and fade out over two seconds.
 - Park artwork uses the supplied animated templates. Stickmen have transparent backgrounds and soft ground shadows. The default standing height is 83 map pixels. An area's `model_scale` multiplies that height and scales other poses with it. Carpark uses `0.8`, for a standing height of about 66 map pixels.
-- Each player sees a small rainbow shadow under their own stickman's feet, including their translucent hiding preview.
+- Each player sees a 3 px white outline around their own stickman and a small rainbow shadow under its feet, including in their private hiding preview.
 - Park starts the Profile Meter at 33% and applies the behavior rates for movement, NPC proximity, seating, dancing, and hiding transitions. The proximity radius is 36 map pixels at default model scale. Entering and leaving hiding each apply the −5 rate for one second. Last Man Standing uses a shuffled, one-to-one target cycle among surviving players. Hitman allows multiple killers to share a target.
 - The pause menu blocks local movement and interaction while the multiplayer session continues. **Resume** returns to gameplay, **Settings** opens the audio controls, and **Exit** leaves the room. Desktop players can open **Controls** for keyboard and mouse bindings. When the host exits, the room closes for everyone.
 - Home Settings and the pause menu share **SFX** and **Music** sliders. Both default to 20%, and the browser saves the player's choices.

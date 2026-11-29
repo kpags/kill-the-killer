@@ -11,6 +11,7 @@ import { botDecisionMs, chooseBotIntent, createBotMemory, observeParkBot, steerP
 import { compareHitmanPlayers, hitmanStats, parkMatchMs } from './parkMatch.js'
 import { penaltySoundsFor } from './parkSounds.js'
 import { smokeObscuredUntil, useSmokeInPark } from './parkSmoke.js'
+import { recordHidingExit } from './parkHiding.js'
 import { isBasketballSpot, simulateBasketballShot } from '../shared/basketball.js'
 import { isFiringRangeSpot, rangeAttempts, rangeCoordinate, rangePoints, rangeResultMs, rangeShotDelayMs } from '../shared/firingRange.js'
 
@@ -45,6 +46,7 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
       spotId: null,
       seatSlot: null,
       hideUntil: 0,
+      hideReadyAt: 0,
       stamina: staminaLimit,
       profile: profileBarSize,
       profileHideMs: 0,
@@ -123,9 +125,9 @@ function profileRate(game, actor, previous) {
   return nearestAfter > nearestBefore ? -1 : 0
 }
 
-function endInteraction(actor) {
+function endInteraction(actor, now) {
   if (actor.mode === 'sit') Object.assign(actor, constrain(areas[actor.area], actor.x, actor.y))
-  if (actor.mode === 'hide') actor.profileHideMs += hideTransitionMs
+  recordHidingExit(actor, now)
   actor.mode = 'free'
   actor.pose = 'idle'
   actor.spotId = null
@@ -212,7 +214,7 @@ export function playParkAction(game, playerId, action, now) {
     return 'You cannot perform an action right now.'
   }
   if (!parkActions.includes(action)) return 'That action is unavailable.'
-  endInteraction(actor)
+  endInteraction(actor, now)
   stopParkInput(actor)
   const variant = actionVariants[Math.floor(game.random() * actionVariants.length)]
   actor.mode = 'action'
@@ -224,15 +226,18 @@ export function interactInPark(game, playerId, now) {
   const actor = game.players.get(playerId)
   if (!actor) return
   if (!isLiving(actor) || actor.combat || actor.mode === 'consume' || game.result) return 'You cannot interact right now.'
-  if (actor.mode === 'action') endInteraction(actor)
-  else if (actor.mode !== 'free') {
+  if (actor.mode !== 'free' && actor.mode !== 'action') {
     if (actor.mode === 'basketball') awardBasketballShot(game, actor, now)
     if (actor.mode === 'firing-range') awardFiringRangeShot(game, actor, now)
-    endInteraction(actor)
+    endInteraction(actor, now)
     return
   }
 
   const spot = nearbySpot(actor)
+  if (spot?.hiding && actor.hideReadyAt > now) {
+    return `You can hide again in ${Math.ceil((actor.hideReadyAt - now) / 1000)}s.`
+  }
+  if (actor.mode === 'action') endInteraction(actor, now)
   if (!spot) return
   const basketball = isBasketballSpot(spot)
   const firingRange = isFiringRangeSpot(spot)
@@ -358,14 +363,14 @@ export function stepPark(game, elapsedMs, now) {
     if (!isLiving(actor) || game.result || respawned.has(actor.id)) continue
     if (actor.mode === 'basketball' || actor.mode === 'firing-range') {
       if (activityObscured(game, actor, now)) {
-        endInteraction(actor)
+        endInteraction(actor, now)
         stopParkInput(actor)
       } else if (actor.mode === 'basketball') awardBasketballShot(game, actor, now)
       else awardFiringRangeShot(game, actor, now)
     }
-    if (actor.mode === 'hide' && now >= actor.hideUntil) endInteraction(actor)
+    if (actor.mode === 'hide' && now >= actor.hideUntil) endInteraction(actor, now)
     if (actor.mode === 'consume' && now - actor.actionStartedAt >= animationDuration(actor.color, actor.pose)) {
-      endInteraction(actor)
+      endInteraction(actor, now)
     }
     const hidingMs = Math.min(elapsedMs, actor.profileHideMs)
     actor.profileHideMs -= hidingMs
@@ -375,7 +380,7 @@ export function stepPark(game, elapsedMs, now) {
     }
     const previous = { area: actor.area, x: actor.x, y: actor.y }
     const input = actor.input.until >= now ? actor.input : stopped
-    if (actor.mode === 'action' && (input.x || input.y || input.sprint)) endInteraction(actor)
+    if (actor.mode === 'action' && (input.x || input.y || input.sprint)) endInteraction(actor, now)
     const moving = Boolean(input.x || input.y) && actor.mode === 'free'
     const sprinting = moving && input.sprint && !actor.exhausted && actor.stamina > 0
     let spentMs = 0
@@ -519,6 +524,7 @@ export function parkView(game, playerId, now) {
     mode: actor.mode,
     spotId: isLiving(actor) && !actor.combat && !game.result ? actor.spotId ?? nearbySpot(actor)?.id ?? null : null,
     hidingMs: Math.ceil(Math.max(0, actor.hideUntil - now)),
+    hidingCooldownMs: Math.max(0, Math.ceil(actor.hideReadyAt - now)),
     actors: actors.map(({ id, color, area: actorArea, x, y, facing, pose, mode, animationOffset, actionStartedAt,
       life, combat, vanishesAt, generation, poison, rockStunnedUntil, penaltyUntil: modelPenaltyUntil }) => ({
       id, color, area: actorArea, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10,

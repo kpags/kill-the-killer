@@ -790,6 +790,7 @@ test('NPC kills deduct Profile without awarding points and preserve the hiding e
   assert.equal(actor.score, 0)
   const penalized = parkView(game, '0', 1000)
   assert.equal(penalized.penaltyUntil, 11_000)
+  assert.equal(penalized.hidingCooldownMs, 5000)
   assert.equal(penalized.combatFeedback, undefined)
   assert.equal(parkView(game, '1', 1000).combatFeedback, undefined)
   assert.equal(game.targets.get('0'), target)

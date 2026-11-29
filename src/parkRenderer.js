@@ -16,6 +16,8 @@ const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const feedbackColors = { rating: '#ffffff', stun: '#ffe452', 'target-killed': '#ffffff', 'not-the-target': '#ff9f43', information: '#ffffff' }
 const outlinePadding = 22
 const penaltyGlowColor = '#ff1737'
+const playerOutlineColor = '#ffffff'
+const playerOutlineWidth = 3
 const meleeOutlineColor = '#FF735C'
 const meleeOutlineWidth = 2
 const blowgunHeadHeight = standingHeight * 0.81
@@ -416,6 +418,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     if (canvas.height !== height) canvas.height = height
     const viewWidth = state.spectating ? area.width : narrowViewport.matches ? narrowSceneWidth : designWidth
     const scale = Math.min(width / viewWidth, height / designHeight)
+    const mapPixelsPerCssPixel = ratio / scale
     if (snapshot !== state) {
       snapshot = state
       snapshotReceivedAt = time
@@ -560,8 +563,11 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         ctx.filter = 'none'
         paintPenaltyGlow(actor, penaltyGlowStrength(glowUntil, serverNow))
       }
-      // Convert CSS pixels to atlas pixels before the sprite and canvas transforms are applied.
-      if (actor.id === meleeTargetId) paintOutline(actor, meleeOutlineColor, meleeOutlineWidth * ratio / (scale * modelScale))
+      if (actor.id === playerId) {
+        paintOutline(actor, playerOutlineColor, playerOutlineWidth * mapPixelsPerCssPixel / modelScale)
+      } else if (actor.id === meleeTargetId) {
+        paintOutline(actor, meleeOutlineColor, meleeOutlineWidth * mapPixelsPerCssPixel / modelScale)
+      }
       if (penaltyStrength && !(penaltyActive && actor.id === playerId)) {
         // Apply the color filter on a sprite-sized canvas to keep the fade responsive.
         grayscaleCtx.clearRect(0, 0, 160, 136)
@@ -633,6 +639,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         ctx.filter = 'none'
         paintPenaltyGlow(preview, penaltyGlowStrength(state.penaltyUntil, serverNow))
       }
+      paintOutline(preview, playerOutlineColor, playerOutlineWidth * mapPixelsPerCssPixel / preview.scale)
       paintFrame(ctx, preview.atlas, preview.frame, -80, -footRow)
       ctx.restore()
     }

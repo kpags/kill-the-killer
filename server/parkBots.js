@@ -63,7 +63,7 @@ export function observeParkBot(game, actor, now, { heartbeat, smokeObscured, pen
   const spots = area.spots.flatMap((spot) => {
     const point = spotApproach(area, spot)
     if (distance(here, point) > 95) return []
-    if (spot.hiding) return [{ id: spot.id, kind: 'hide', point }]
+    if (spot.hiding && !(actor.hideReadyAt > now)) return [{ id: spot.id, kind: 'hide', point }]
     if (spot.type.main === 'sitting' && claimSeat(game, actor, spot)) return [{ id: spot.id, kind: 'seat', point }]
     return []
   })
