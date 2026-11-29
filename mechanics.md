@@ -61,6 +61,13 @@ A successful nonlethal punch or stun immediately deducts 10 Profile points from 
 - A penalty follows the player through area changes, reconnects, and Hitman respawns. While waiting to respawn, notices show the previous area. Leaving the room removes that player's notices.
 - Killed NPCs respawn and may use the same model or a different one.
 
+## Perks
+
+- Open **Perks & Inventory** from Home to equip up to two different perks. Select a slot, then select a perk from the carousel. Selecting the same perk again clears that slot. Selecting a perk in the other slot swaps the slots. The loadout is saved in the browser and applied when creating or joining a room. The Inventory tab is disabled.
+- The Gas Mask removes the smoke effect from other players' clouds. Antidote can prevent a lethal blowgun poison from killing its victim when it expires. Helmet can prevent a punch or Rock stun from the wearer's assigned target. Extra Ammo can shorten the Poisoned Blowgun's next cooldown to 3 seconds.
+- Roller Skates increase walking and sprinting speed. Gomu Gomu extends Fist attacks to 36 map pixels. Athletic cuts sprint drain to 14 points per second, recovers 10 points every 2 seconds, and restores 45 points per second while seated.
+- While standing still or sitting, Prey Instincts marks visible assigned hunters in grey and Predator Instincts marks the visible assigned target in red. The tint grows stronger as distance closes. Only the wearer sees these tints.
+
 ## Stamina
 
 - Each player has a maximum of 100 stamina points.

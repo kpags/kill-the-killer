@@ -1,14 +1,17 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { normalizeInviteCode } from '../shared/lobbyRules.js'
+import { normalizePerkSlots } from '../shared/perks.js'
 import RoomLobby from './RoomLobby.vue'
 import ParkGame from './ParkGame.vue'
 import AudioSettings from './AudioSettings.vue'
+import PerksInventory from './PerksInventory.vue'
 import { createRoomConnection } from './roomConnection.js'
 import { useGameAudio } from './menuAudio.js'
 
-const actions = ['Play', 'Join Room', 'Settings']
+const actions = ['Play', 'Perks & Inventory', 'Join Room', 'Settings']
 const audioStorageKey = 'kill-the-killer-audio-settings'
+const perkStorageKey = 'kill-the-killer-perks'
 const defaultAudioLevel = 20
 const lobby = ref(null)
 const game = ref(null)
@@ -21,6 +24,9 @@ const homeError = ref('')
 const homeSettingsOpen = ref(false)
 const homeSettings = ref(null)
 const homeSettingsButton = ref(null)
+const homePerksOpen = ref(false)
+const homePerksButton = ref(null)
+const equippedPerks = ref(loadPerks())
 const audioSettings = ref(loadAudioSettings())
 const mobileQuery = window.matchMedia('(hover: none) and (any-pointer: coarse)')
 const portraitQuery = window.matchMedia('(orientation: portrait)')
@@ -76,6 +82,15 @@ function loadAudioSettings() {
   }
 }
 
+function loadPerks() {
+  try { return normalizePerkSlots(JSON.parse(window.localStorage.getItem(perkStorageKey))) }
+  catch { return normalizePerkSlots() }
+}
+
+watch(equippedPerks, (perks) => {
+  try { window.localStorage.setItem(perkStorageKey, JSON.stringify(perks)) } catch {}
+}, { flush: 'sync' })
+
 watch(audioSettings, (levels) => {
   try {
     window.localStorage.setItem(audioStorageKey, JSON.stringify(levels))
@@ -107,7 +122,7 @@ async function openRoom(type) {
   homeError.value = ''
   pending.value = true
   try {
-    await connection.command(type, { code })
+    await connection.command(type, { code, perks: equippedPerks.value })
     joinFormOpen.value = false
     inviteCode.value = ''
   } catch (error) {
@@ -155,15 +170,27 @@ async function closeHomeSettings() {
   homeSettingsButton.value?.focus()
 }
 
+async function closeHomePerks() {
+  homePerksOpen.value = false
+  await nextTick()
+  homePerksButton.value?.focus()
+}
+
+function preventDrag(event) {
+  event.preventDefault()
+}
+
 onMounted(() => {
   updateDisplayPrompt()
   mobileQuery.addEventListener('change', updateDisplayPrompt)
   portraitQuery.addEventListener('change', updateDisplayPrompt)
   document.addEventListener('fullscreenchange', updateDisplayPrompt)
+  document.addEventListener('dragstart', preventDrag)
   connection.restore()
   window.render_game_to_text = () => JSON.stringify(game.value?.readState() ?? lobby.value?.readState() ?? {
-    screen: homeSettingsOpen.value ? 'settings' : joinFormOpen.value ? 'join' : 'home',
+    screen: homePerksOpen.value ? 'perks' : homeSettingsOpen.value ? 'settings' : joinFormOpen.value ? 'join' : 'home',
     actions,
+    perks: equippedPerks.value,
     notice: homeError.value || null,
   })
 })
@@ -172,6 +199,7 @@ onUnmounted(() => {
   mobileQuery.removeEventListener('change', updateDisplayPrompt)
   portraitQuery.removeEventListener('change', updateDisplayPrompt)
   document.removeEventListener('fullscreenchange', updateDisplayPrompt)
+  document.removeEventListener('dragstart', preventDrag)
   connection.dispose()
   delete window.render_game_to_text
 })
@@ -201,6 +229,7 @@ onUnmounted(() => {
     :command="connection.command"
     :leave="leaveRoom"
   />
+  <PerksInventory v-else-if="homePerksOpen" v-model="equippedPerks" class="game-scene" @back="closeHomePerks" />
   <main v-else ref="home" class="home game-scene">
     <section class="home-menu" aria-labelledby="game-title">
       <h1 id="game-title">Kill the Killer</h1>
@@ -209,6 +238,8 @@ onUnmounted(() => {
         @back="closeHomeSettings" @keydown.esc.prevent="closeHomeSettings" />
       <div v-else-if="!joinFormOpen" class="menu-actions">
         <button id="play" class="glass-button" type="button" :disabled="pending || reconnecting" @click="openRoom('create')">Play</button>
+        <button ref="homePerksButton" class="glass-button" type="button" :disabled="pending || reconnecting"
+          @click="homePerksOpen = true">Perks &amp; Inventory</button>
         <button id="join-room" class="glass-button" type="button" :disabled="pending || reconnecting" @click="showJoinForm">Join Room</button>
         <button ref="homeSettingsButton" class="glass-button" type="button" :disabled="pending || reconnecting"
           @click="openHomeSettings">Settings</button>
@@ -268,6 +299,14 @@ onUnmounted(() => {
 
 body {
   margin: 0;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input:not([type="range"]), textarea {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 body:has(.display-prompt[open]) { overflow: hidden; }

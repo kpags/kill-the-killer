@@ -9,6 +9,7 @@ import { finishHitmanMatch, resolveLastManStanding } from './parkMatch.js'
 import { queueParkSound, setPenaltySound } from './parkSounds.js'
 import { smokeObscuredUntil } from './parkSmoke.js'
 import { recordHidingExit } from './parkHiding.js'
+import { hasPerk } from '../shared/perks.js'
 import inventory from '../data/inventory.json' with { type: 'json' }
 
 const stopped = { x: 0, y: 0, sprint: false, until: 0 }
@@ -157,7 +158,9 @@ function fireProjectile(game, actor, victim, isTarget, now) {
     from: { x: actor.x, y: actor.y, facing: actor.facing }, to: { x: victim.x, y: victim.y },
     startedAt, hitAt: startedAt + (throwingRock ? rockFlightMs : blowgunFlightMs),
   })
-  actor.itemReadyAt[itemId] = now + itemCooldownMs[itemId]
+  const cooldown = !throwingRock && hasPerk(actor, 'extra_ammo') && game.random() < 0.25 ? 3000 : itemCooldownMs[itemId]
+  actor.itemReadyAt[itemId] = now + cooldown
+  if (!throwingRock) actor.blowgunCooldownMs = cooldown
   beginCombat(actor, throwingRock ? 'throw' : 'blowgun', now)
   queueParkSound(game, actor.area, throwingRock ? 'rock-used' : 'blowgun-used')
 }
@@ -172,6 +175,10 @@ function recordPlayerStun(game, actor, victim, now, defensive) {
   }
 }
 
+function helmetBlocksStun(game, victim, attackerId) {
+  return hasPerk(victim, 'helmet') && game.targets.get(victim.id) === attackerId && game.random() < 0.3
+}
+
 function stunWithRock(game, shot, victim) {
   const { hitAt, attackerId } = shot
   const endsAt = hitAt + stunMs
@@ -182,6 +189,7 @@ function stunWithRock(game, shot, victim) {
     victim.rockStunnedUntil = endsAt
     if (source) addCombatFeedback(source, 'stun', 'Stunned', hitAt)
   } else {
+    if (helmetBlocksStun(game, victim, attackerId)) return
     beginCombat(victim, 'stun', hitAt, { endsAt })
     if (!victim.isBot) victim.victimCue = { kind: 'stunned', startedAt: hitAt, holdUntil: endsAt }
     if (source) recordPlayerStun(game, source, victim, hitAt, game.targets.get(victim.id) === attackerId)
@@ -217,6 +225,11 @@ function advanceProjectiles(game, now) {
     const { attackerId, isTarget, killerName, killerColor, endsAt } = victim.poison
     const actor = game.players.get(attackerId)
     if (isTarget || game.npcs.has(victim.id)) {
+      if (isTarget && hasPerk(victim, 'antidote') && game.random() < 0.5) {
+        victim.poison = null
+        addCombatFeedback(victim, 'information', 'Antidote saved you', endsAt)
+        continue
+      }
       killModel(game, victim, { actor, isTarget, killerName, killerColor }, endsAt)
       if (isTarget && !victim.isBot) queueParkSound(game, victim.area, 'blowgun-death', victim.id)
     } else {
@@ -243,7 +256,7 @@ export function attackInPark(game, playerId, actorId, now, itemId) {
   if (actor.penaltyUntil > now) return 'Items are disabled during a penalty.'
   if (actor.combat || ['consume', 'basketball', 'firing-range'].includes(actor.mode)) return 'Wait for your current action to finish.'
   if (itemId !== undefined && itemId !== actor.equippedItem) return 'Equip that item first.'
-  const range = equippedAttackRange(actor.equippedItem, actor.area)
+  const range = equippedAttackRange(actor.equippedItem, actor.area, actor.perks)
   if (!range) return 'That item cannot attack.'
   if (smokeObscuredUntil(actor, game.smokeClouds, now) > now) return 'The smoke is blocking your view.'
   if (actor.itemReadyAt[actor.equippedItem] > now) return `The ${inventory[actor.equippedItem].name} is recharging.`
@@ -270,7 +283,7 @@ export function attackInPark(game, playerId, actorId, now, itemId) {
   beginCombat(actor, lethal ? 'kill' : 'punch', now)
   if (lethal) {
     killModel(game, victim, { actor, isTarget, killerName: actor.name, killerColor: actor.color }, now)
-  } else {
+  } else if (!helmetBlocksStun(game, victim, actor.id)) {
     victim.facing = -actor.facing
     beginCombat(victim, 'pre-stun', now, { stun: defensiveStun })
     queueParkSound(game, actor.area, 'pre-stun')

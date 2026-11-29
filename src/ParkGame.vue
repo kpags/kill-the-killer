@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { areas, gameplayFeedbackMs } from '../shared/park.js'
-import { combatCueFadeMs, equippedAttackRange, itemCooldownMs, killFlashMs,
+import { blowgunItem, combatCueFadeMs, equippedAttackRange, itemCooldownMs, killFlashMs,
   poisonBlink, poisonBlinkMs, respawnFadeMs, victimCueFadeAt } from '../shared/combat.js'
 import { maxProfile, profileBarSize, profileBars, profileFill } from '../shared/profile.js'
 import killedCueArt from '../assets/animation/killed/sprite_sheet.png'
@@ -80,7 +80,7 @@ const equippedItem = computed(() => props.state?.equippedItem ?? 'fist')
 const touchLandscape = window.matchMedia('(hover: none) and (any-pointer: coarse) and (orientation: landscape)')
 const mobileLandscape = ref(touchLandscape.matches)
 const touchMelee = computed(() => mobileLandscape.value && inventory[equippedItem.value]?.type.sub === 'melee')
-const currentAttackRange = computed(() => equippedAttackRange(equippedItem.value, props.state?.area))
+const currentAttackRange = computed(() => equippedAttackRange(equippedItem.value, props.state?.area, props.state?.perks))
 const cooldowns = Object.entries(itemCooldownMs)
 const cooldownSweeps = reactive(Object.fromEntries(cooldowns.map(([item]) => [item, 360])))
 const cooldownSeconds = reactive({})
@@ -682,7 +682,8 @@ function render(now) {
         attackRange: currentAttackRange.value,
         meleeTargetId: meleeTargetId.value,
       })
-    for (const [item, duration] of cooldowns) {
+    for (const [item, defaultDuration] of cooldowns) {
+      const duration = item === blowgunItem ? props.state.blowgunCooldownMs ?? defaultDuration : defaultDuration
       const remaining = (props.state.itemReadyAt?.[item] ?? serverNow) - serverNow
       const fraction = Math.max(0, Math.min(1, remaining / duration))
       cooldownSweeps[item] = Math.floor((1 - fraction) * 360)

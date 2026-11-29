@@ -71,6 +71,23 @@ async function ready(client, playerId) {
   assert.equal((await client.command('set_ready', { playerId, ready: true })).error, undefined)
 }
 
+test('room memberships carry validated perk slots into matches and retain them on resume', { timeout: 5000 }, async (context) => {
+  const connect = await setup(context)
+  const host = await connect()
+  const created = await host.command('create', { perks: ['gas_mask', 'athletic', 'helmet'] })
+  const guest = await connect()
+  const joined = await guest.command('join', { code: created.room.code, perks: ['invalid', 'gomu_gomu'] })
+  assert.equal(joined.room.slots[0].perks, undefined)
+  await ready(host, created.playerId)
+  await ready(guest, joined.playerId)
+  assert.equal((await host.command('start')).error, undefined)
+  assert.deepEqual((await host.waitFor(({ type }) => type === 'park')).state.perks, ['gas_mask', 'athletic'])
+  assert.deepEqual((await guest.waitFor(({ type }) => type === 'park')).state.perks, [null, 'gomu_gomu'])
+  const resumed = await connect()
+  assert.equal((await resumed.command('resume', { token: joined.token, perks: ['antidote', 'helmet'] })).error, undefined)
+  assert.deepEqual((await resumed.waitFor(({ type }) => type === 'park')).state.perks, [null, 'gomu_gomu'])
+})
+
 test('Start requires two occupied slots and every human connected and ready', { timeout: 5000 }, async (context) => {
   const connect = await setup(context, { reconnectGraceMs: 3000 })
   const host = await connect()

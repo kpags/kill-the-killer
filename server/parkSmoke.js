@@ -1,9 +1,10 @@
 import { isLiving } from '../shared/combat.js'
+import { hasPerk } from '../shared/perks.js'
 import { smokeCooldownMs, smokeDurationMs, smokeHeight, smokeItem, smokeWidth } from '../shared/smoke.js'
 import { queueParkSound } from './parkSounds.js'
 
 export function smokeObscuredUntil(actor, clouds, now, viewerId = actor?.id) {
-  if (!isLiving(actor)) return 0
+  if (!isLiving(actor) || (viewerId === actor.id && hasPerk(actor, 'gas_mask'))) return 0
   let until = 0
   for (const cloud of clouds) {
     if (cloud.area !== actor.area || cloud.ownerId === viewerId || cloud.endsAt <= now) continue

@@ -22,6 +22,14 @@ const meleeOutlineColor = '#FF735C'
 const meleeOutlineWidth = 2
 const blowgunHeadHeight = standingHeight * 0.81
 const blowgunImpactMs = 220
+const preyColors = [[110, 110, 110], [51, 51, 51]] // #6E6E6E to #333333
+const predatorColors = [[255, 102, 102], [255, 71, 71]] // #FF6666 to #FF4747
+
+function instinctColor({ prey, predator, intensity }, now) {
+  const showPredator = predator && (!prey || reducedMotion.matches || Math.floor(now / 1000) % 2 === 0)
+  const [far, near] = showPredator ? predatorColors : preyColors
+  return `rgb(${far.map((channel, index) => Math.round(channel + (near[index] - channel) * intensity)).join(', ')})`
+}
 
 function paintFeedback(ctx, feedback, head, now, width) {
   const hasInformation = feedback.some(({ kind }) => kind === 'information')
@@ -134,13 +142,15 @@ function paintSmokeClouds(ctx, art, clouds, now) {
   const dissipation = art['smoke-end']
   const holdAt = expansion.duration
   const fadeAt = smokeDurationMs - smokeFadeMs
-  for (const { x, y, startedAt, endsAt } of clouds) {
+  for (const { x, y, startedAt, endsAt, transparent } of clouds) {
     if (now >= endsAt) continue
     const age = now - startedAt
     const atlas = age < holdAt ? expansion : age < fadeAt ? drift : dissipation
     const phaseAge = atlas === expansion ? age : atlas === drift ? (age - holdAt) * smokePlaybackRate
       : (age - fadeAt) * dissipation.duration / smokeFadeMs * smokePlaybackRate
+    if (transparent) ctx.globalAlpha = 0.18
     paintFrame(ctx, atlas, frameAt(atlas, phaseAge, atlas !== drift), x - smokeWidth / 2, y - smokeHeight, smokeWidth, smokeHeight)
+    if (transparent) ctx.globalAlpha = 1
   }
 }
 
@@ -286,6 +296,9 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
   const grayscaleCtx = document.createElement('canvas').getContext('2d')
   grayscaleCtx.canvas.width = 160
   grayscaleCtx.canvas.height = 136
+  const instinctCtx = document.createElement('canvas').getContext('2d')
+  instinctCtx.canvas.width = 160
+  instinctCtx.canvas.height = 136
   const sampleCanvas = document.createElement('canvas')
   sampleCanvas.width = 160
   sampleCanvas.height = 136
@@ -533,6 +546,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     }
     paintBlowgunTraces(ctx, state.blowgunTraces ?? [], serverNow, area)
 
+    const instinctModels = state.instinctCues && new Map(state.instinctCues.map((cue) => [cue.id, cue]))
     const shadowRadius = 19 * area.modelScale
     const playerShadowRadius = 17 * area.modelScale
     for (const actor of actors) {
@@ -576,6 +590,18 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         ctx.drawImage(grayscaleCtx.canvas, -80, -footRow)
       } else {
         paintFrame(ctx, actor.atlas, actor.frame, -80, -footRow)
+      }
+      const instinct = instinctModels?.get(actor.id)
+      if (instinct) {
+        instinctCtx.clearRect(0, 0, 160, 136)
+        paintFrame(instinctCtx, actor.atlas, actor.frame)
+        instinctCtx.globalCompositeOperation = 'source-in'
+        instinctCtx.fillStyle = instinctColor(instinct, serverNow)
+        instinctCtx.fillRect(0, 0, 160, 136)
+        instinctCtx.globalCompositeOperation = 'source-over'
+        const pulse = hoverOpacity(serverNow, reducedMotion.matches)
+        ctx.globalAlpha = actor.opacity * pulse * (0.45 + 0.5 * instinct.intensity)
+        ctx.drawImage(instinctCtx.canvas, -80, -footRow)
       }
       const blinking = poisonBlink(actor, serverNow, reducedMotion.matches)
       if (blinking || actor.id === hoveredId) {

@@ -7,6 +7,7 @@ import { createParkSession, interactInPark, lockFiringRangeInPark, parkView, pla
   shootBasketballInPark, stepPark, stopParkInput } from './parkSession.js'
 import { advanceParkCombat, attackInPark, equipParkItem, spectateInPark } from './parkCombat.js'
 import { useSmokeInPark } from './parkSmoke.js'
+import { normalizePerkSlots } from '../shared/perks.js'
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 const modeIds = Object.keys(JSON.parse(readFileSync(new URL('../data/game_modes.json', import.meta.url), 'utf8')))
@@ -127,7 +128,7 @@ export function createLobbyServer({
     }
   }
 
-  function addHuman(socket, room, index) {
+  function addHuman(socket, room, index, perks) {
     const number = room.slots.filter((player) => player && !player.isBot).length + 1
     const player = {
       id: randomUUID(),
@@ -135,6 +136,7 @@ export function createLobbyServer({
       name: `Player ${number}`,
       ready: false,
       isBot: false,
+      perks: normalizePerkSlots(perks),
       socket,
       room,
     }
@@ -186,7 +188,7 @@ export function createLobbyServer({
           selectedMapId: availableMapIds[0] ?? null,
           slots: Array(capacity).fill(null),
         }
-        const hostPlayer = addHuman(socket, room, 0)
+        const hostPlayer = addHuman(socket, room, 0, message.perks)
         room.hostId = hostPlayer.id
         rooms.set(code, room)
         return confirmMembership(hostPlayer)
@@ -199,7 +201,7 @@ export function createLobbyServer({
       if (room.game) return reject('The room has already started playing.')
       const index = room.slots.indexOf(null)
       if (index < 0) return reject('This room is full.')
-      return confirmMembership(addHuman(socket, room, index))
+      return confirmMembership(addHuman(socket, room, index, message.perks))
     }
 
     if (!player) return reject('You are not in a room.', 'SESSION_ENDED')

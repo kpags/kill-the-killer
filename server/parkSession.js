@@ -14,6 +14,7 @@ import { smokeObscuredUntil, useSmokeInPark } from './parkSmoke.js'
 import { recordHidingExit } from './parkHiding.js'
 import { isBasketballSpot, simulateBasketballShot } from '../shared/basketball.js'
 import { isFiringRangeSpot, rangeAttempts, rangeCoordinate, rangePoints, rangeResultMs, rangeShotDelayMs } from '../shared/firingRange.js'
+import { hasPerk, normalizePerkSlots } from '../shared/perks.js'
 
 const staminaLimit = 100
 const profileRange = 36
@@ -33,6 +34,7 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
       name: player.name,
       color,
       isBot: player.isBot,
+      perks: normalizePerkSlots(player.perks),
       area,
       ...randomGroundPoint(areas[area], random),
       facing: 1,
@@ -383,10 +385,12 @@ export function stepPark(game, elapsedMs, now) {
     if (actor.mode === 'action' && (input.x || input.y || input.sprint)) endInteraction(actor, now)
     const moving = Boolean(input.x || input.y) && actor.mode === 'free'
     const sprinting = moving && input.sprint && !actor.exhausted && actor.stamina > 0
+    const athletic = hasPerk(actor, 'athletic')
+    const sprintDrain = athletic ? 14 / 1000 : 20 / 1000
     let spentMs = 0
     if (moving) {
-      spentMs = sprinting ? Math.min(elapsedMs, actor.stamina * 50) : 0
-      const speedFactor = actor.poison ? poisonSpeedFactor : 1
+      spentMs = sprinting ? Math.min(elapsedMs, actor.stamina / sprintDrain) : 0
+      const speedFactor = (actor.poison ? poisonSpeedFactor : 1) * (hasPerk(actor, 'roller_skates') ? 1.5 : 1)
       const distance = speedFactor * (sprintSpeed * spentMs + walkSpeed * (elapsedMs - spentMs)) / 1000
       const magnitude = Math.hypot(input.x, input.y)
       if (input.x) actor.facing = Math.sign(input.x)
@@ -401,19 +405,20 @@ export function stepPark(game, elapsedMs, now) {
     }
 
     if (spentMs) {
-      actor.stamina = Math.max(0, actor.stamina - spentMs / 50)
+      actor.stamina = Math.max(0, actor.stamina - spentMs * sprintDrain)
       if (actor.stamina < 0.001) {
         actor.stamina = 0
         actor.exhausted = true
       }
       actor.recoveryMs = 0
     } else if (actor.mode === 'sit') {
-      actor.stamina = Math.min(staminaLimit, actor.stamina + elapsedMs * 30 / 1000)
+      actor.stamina = Math.min(staminaLimit, actor.stamina + elapsedMs * (athletic ? 45 : 30) / 1000)
     } else if (actor.stamina < staminaLimit) {
       actor.recoveryMs += elapsedMs
-      if (actor.recoveryMs >= 3000) {
+      const recoveryInterval = athletic ? 2000 : 3000
+      if (actor.recoveryMs >= recoveryInterval) {
         actor.stamina = Math.min(staminaLimit, actor.stamina + 10)
-        actor.recoveryMs -= 3000
+        actor.recoveryMs -= recoveryInterval
       }
     }
     const sprintMs = Math.min(spentMs, elapsedMs - hidingMs)
@@ -444,6 +449,23 @@ function penaltyNoticesFor(game, actor, now) {
   })
 }
 
+function instinctCues(game, viewer, target, visibleActors, smokeObscured) {
+  const standingStill = viewer.mode === 'free' && viewer.pose === 'idle'
+  if (game.result || smokeObscured || !isLiving(viewer) || (!standingStill && viewer.mode !== 'sit')) return
+  const preyInstincts = hasPerk(viewer, 'prey_instincts')
+  const predatorInstincts = hasPerk(viewer, 'predator_instincts')
+  if (!preyInstincts && !predatorInstincts) return
+  return visibleActors.flatMap((other) => {
+    if (other === viewer || !isLiving(other)) return []
+    const prey = preyInstincts && game.targets.get(other.id) === viewer.id
+    const predator = predatorInstincts && other === target
+    if (!prey && !predator) return []
+    const distance = Math.hypot(viewer.x - other.x, viewer.y - other.y)
+    const intensity = 1 - Math.min(1, distance / areas[viewer.area].width)
+    return [{ id: other.id, prey, predator, intensity }]
+  })
+}
+
 export function parkView(game, playerId, now) {
   const actor = game.players.get(playerId)
   refreshParkTargets(game, now)
@@ -452,6 +474,7 @@ export function parkView(game, playerId, now) {
   const spectating = actor.life === 'eliminated' && game.modeId === 'last_man_standing'
   const area = spectating ? actor.spectatorArea ?? actor.area : actor.area
   const smokeUntil = smokeObscuredUntil(actor, game.smokeClouds, now)
+  const gasMask = isLiving(actor) && hasPerk(actor, 'gas_mask')
   const smokeObscured = smokeUntil > now
   const smokeOpaque = smokeUntil - now > smokeFadeMs
   const restricted = !spectating && !isLiving(actor) && game.modeId === 'last_man_standing'
@@ -471,13 +494,18 @@ export function parkView(game, playerId, now) {
     serverTime: now,
     crowdReacting: Boolean(game.npcPanics.get(area)?.hasWitnesses),
     heartbeatIntervalMs: heartbeatInterval(game, actor),
+    perks: actor.perks,
+    instinctCues: instinctCues(game, actor, target, actors, smokeObscured),
     equippedItem: actor.equippedItem,
     smokeObscured,
     smokeOpaque,
     smokeUntil,
     smokeClouds: game.smokeClouds.filter((cloud) => cloud.area === area && cloud.endsAt > now)
-      .map(({ x, y, startedAt, endsAt }) => ({ x, y, startedAt, endsAt })),
+      .map(({ x, y, startedAt, endsAt, ownerId }) => ({
+        x, y, startedAt, endsAt, ...(gasMask && ownerId !== actor.id && { transparent: true }),
+      })),
     itemReadyAt: { ...actor.itemReadyAt },
+    blowgunCooldownMs: actor.blowgunCooldownMs,
     blowgunTraces: projectiles.filter(({ itemId }) => itemId === blowgunItem)
       .map(({ from, to, startedAt, hitAt }) => ({ from, to, startedAt, hitAt })),
     rockThrows: projectiles.filter(({ itemId }) => itemId === rockItem)
