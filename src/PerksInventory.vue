@@ -9,6 +9,7 @@ const carouselWindow = ref(null)
 const carouselTrack = ref(null)
 const selectedSlot = ref(0)
 const tooltip = ref(null)
+const tooltipPanel = ref(null)
 const firstVisible = ref(0)
 const visibleCount = ref(1)
 const dragOffset = ref(0)
@@ -66,10 +67,17 @@ async function browse(direction, event) {
   firstVisible.value = Math.max(0, Math.min(firstVisible.value + direction, lastStart.value))
 }
 
-function showTooltip(perk, card) {
+async function showTooltip(perk, card) {
   if (!perk) return
   const rect = card.getBoundingClientRect()
   tooltip.value = { perk, x: rect.left + rect.width / 2, y: rect.top }
+  const shown = tooltip.value
+  await nextTick()
+  if (tooltip.value !== shown || !tooltipPanel.value) return
+  const height = tooltipPanel.value.offsetHeight
+  const above = rect.top - height - 6
+  const top = above >= 8 ? above : rect.bottom + 6
+  shown.y = Math.max(8, Math.min(top, window.innerHeight - height - 8))
 }
 
 function mouseTooltip(event, perk) {
@@ -169,16 +177,21 @@ onUnmounted(() => {
 
     <section id="perks-panel" class="perks-panel" role="tabpanel" aria-labelledby="perks-tab">
       <div class="perk-loadout" role="group" aria-label="Equipped perks">
-        <div v-for="(perk, index) in slots" :key="index" class="perk-equipped">
-          <button type="button" class="glass-button perk-box perk-slot" :class="{ 'is-selected': selectedSlot === index }"
-            :data-perk="perk" :data-slot-index="index" :aria-label="`${index === 0 ? 'Left' : 'Right'} slot: ${nameOf(perk) ?? 'Empty'}`"
-            :aria-pressed="selectedSlot === index" @pointerenter="mouseTooltip($event, perk)" @pointerleave="tooltip = null"
-            @focus="focusTooltip($event, perk)" @blur="tooltip = null" @contextmenu.prevent @click="selectedSlot = index">
-            <img v-if="perk" :src="imageOf(perk)" alt="" draggable="false" />
-            <span v-else class="perk-empty" aria-hidden="true">+</span>
-          </button>
-          <span class="perk-name">{{ nameOf(perk) }}</span>
-        </div>
+        <template v-for="(perk, index) in slots" :key="index">
+          <div class="perk-equipped" :class="index === 0 ? 'perk-equipped-left' : 'perk-equipped-right'">
+            <button type="button" class="glass-button perk-box perk-slot" :class="{ 'is-selected': selectedSlot === index }"
+              :data-perk="perk" :data-slot-index="index" :aria-label="`${index === 0 ? 'Left' : 'Right'} slot: ${nameOf(perk) ?? 'Empty'}`"
+              :aria-pressed="selectedSlot === index" :aria-describedby="perk ? `equipped-perk-description-${index}` : undefined"
+              @pointerenter="mouseTooltip($event, perk)" @pointerleave="tooltip = null"
+              @focus="focusTooltip($event, perk)" @blur="tooltip = null" @contextmenu.prevent @click="selectedSlot = index">
+              <img v-if="imageOf(perk)" :src="imageOf(perk)" alt="" draggable="false" />
+              <span v-else class="perk-empty" aria-hidden="true">{{ perk ? '—' : '+' }}</span>
+            </button>
+            <span class="perk-name">{{ nameOf(perk) }}</span>
+          </div>
+          <p v-if="perk" :id="`equipped-perk-description-${index}`" class="perk-description"
+            :class="index === 0 ? 'perk-description-left' : 'perk-description-right'">{{ perkDescriptions[perk] }}</p>
+        </template>
       </div>
 
       <div class="perk-picker">
@@ -193,10 +206,12 @@ onUnmounted(() => {
                 :style="{ '--perk-start': firstVisible, '--drag-offset': `${dragOffset}px` }">
                 <button v-for="(perk, index) in perkNames" :key="perk" type="button" class="glass-button perk-box perk-card"
                   :class="{ 'is-selected': slots[selectedSlot] === perk }" :aria-pressed="slots[selectedSlot] === perk"
-                  :aria-label="nameOf(perk)" :inert="!isVisible(index)" :data-perk="perk" :data-perk-index="index"
+                  :aria-label="nameOf(perk)" :aria-description="perkDescriptions[perk]"
+                  :inert="!isVisible(index)" :data-perk="perk" :data-perk-index="index"
                   @pointerenter="mouseTooltip($event, perk)" @pointerleave="tooltip = null" @focus="focusTooltip($event, perk)"
                   @blur="tooltip = null" @contextmenu.prevent @click="equip(perk)">
-                  <img :src="imageOf(perk)" alt="" draggable="false" />
+                  <img v-if="imageOf(perk)" :src="imageOf(perk)" alt="" draggable="false" />
+                  <span v-else class="perk-art-fallback">{{ nameOf(perk) }}</span>
                 </button>
               </div>
             </div>
@@ -206,8 +221,11 @@ onUnmounted(() => {
         </div>
       </div>
     </section>
-    <p v-if="tooltip" class="perk-tooltip" role="tooltip"
-      :style="{ '--perk-tooltip-x': `${tooltip.x}px`, '--perk-tooltip-y': `${tooltip.y}px` }">{{ nameOf(tooltip.perk) }}</p>
+    <div v-if="tooltip" ref="tooltipPanel" class="perk-tooltip" role="tooltip"
+      :style="{ '--perk-tooltip-x': `${tooltip.x}px`, '--perk-tooltip-y': `${tooltip.y}px` }">
+      <strong>{{ nameOf(tooltip.perk) }}</strong>
+      <p>{{ perkDescriptions[tooltip.perk] }}</p>
+    </div>
   </main>
 </template>
 
@@ -246,18 +264,34 @@ onUnmounted(() => {
 
 .perk-loadout {
   display: grid;
-  grid-template-columns: repeat(2, var(--perk-size));
+  grid-template-columns: minmax(0, 1fr) var(--perk-size) 50px var(--perk-size) minmax(0, 1fr);
+  grid-template-areas: "left-description left-slot . right-slot right-description";
   align-content: center;
-  justify-content: center;
-  gap: 50px;
+  align-items: center;
 }
 
 .perk-equipped {
   display: grid;
-  grid-template-rows: var(--perk-size) minmax(1.25em, auto);
+  grid-template-rows: var(--perk-size) minmax(2.6em, auto);
   gap: 6px;
   min-width: 0;
 }
+
+.perk-equipped-left { grid-area: left-slot; }
+.perk-equipped-right { grid-area: right-slot; }
+
+.perk-description {
+  max-width: 32ch;
+  margin: 0;
+  padding-inline: clamp(6px, 2vw, 18px);
+  color: #ffe8d4;
+  font-size: clamp(0.69rem, 1.65vw, 0.94rem);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.perk-description-left { grid-area: left-description; justify-self: end; text-align: right; }
+.perk-description-right { grid-area: right-description; justify-self: start; }
 
 .perk-box {
   display: grid;
@@ -280,6 +314,7 @@ onUnmounted(() => {
 }
 
 .perk-empty { color: #ffdfbaa6; font-size: 1.6rem; }
+.perk-art-fallback { font-size: 0.74rem; overflow-wrap: anywhere; }
 
 .perk-name {
   overflow-wrap: anywhere;
@@ -330,15 +365,16 @@ onUnmounted(() => {
 .is-selected { border-color: #ffdc83; background: #784629; }
 
 .perk-tooltip {
+  --tooltip-width: min(250px, calc(100vw - 16px));
+  --tooltip-inset: calc(var(--tooltip-width) / 2 + 8px);
   position: fixed;
   z-index: 1;
-  top: calc(var(--perk-tooltip-y) - 6px);
-  left: clamp(82px, var(--perk-tooltip-x), calc(100vw - 82px));
-  width: max-content;
-  max-width: 160px;
+  top: var(--perk-tooltip-y);
+  left: clamp(var(--tooltip-inset), var(--perk-tooltip-x), calc(100vw - var(--tooltip-inset)));
+  width: var(--tooltip-width);
   margin: 0;
   padding: 8px 10px;
-  transform: translate(-50%, -100%);
+  transform: translateX(-50%);
   border: 1px solid #e8b583;
   border-radius: 10px;
   background: #2b1819;
@@ -347,6 +383,8 @@ onUnmounted(() => {
   line-height: 1.35;
   pointer-events: none;
 }
+
+.perk-tooltip p { margin: 3px 0 0; color: #ffe8d4; }
 
 @media (prefers-reduced-motion: reduce) {
   .perk-track { transition: none; }
