@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { perkDescriptions } from '../shared/perks.js'
+import { perkIcon as imageOf, perkName as nameOf } from './perkArt.js'
 
 const slots = defineModel({ type: Array, required: true })
 const emit = defineEmits(['back'])
@@ -20,9 +21,6 @@ let holdTimer
 let suppressTap = false
 
 const perkNames = Object.keys(perkDescriptions)
-const perkImages = import.meta.glob('../assets/images/perks/*.png', { eager: true, import: 'default', query: '?url' })
-const nameOf = (perk) => perk?.split('_').map((part) => part[0].toUpperCase() + part.slice(1)).join(' ')
-const imageOf = (perk) => perkImages[`../assets/images/perks/${perk === 'antidote' ? 'antidoe' : perk}.png`]
 const lastStart = computed(() => Math.max(0, perkNames.length - visibleCount.value))
 
 function isVisible(index) {
@@ -199,7 +197,9 @@ onUnmounted(() => {
         <div class="perk-carousel" role="group" aria-label="Available perks" :style="{ '--visible-perks': visibleCount }"
           @keydown.left.prevent="browse(-1, $event)" @keydown.right.prevent="browse(1, $event)">
           <button type="button" class="glass-button perk-arrow" aria-label="Previous perk" :aria-disabled="firstVisible === 0"
-            @click="browse(-1)">&#8249;</button>
+            @click="browse(-1)">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 3 4.5 6l3 3" /></svg>
+          </button>
           <div ref="carouselWindow" class="perk-carousel-window">
             <div class="perk-viewport">
               <div ref="carouselTrack" class="perk-track" :class="{ 'is-dragging': dragOffset !== 0 }"
@@ -217,7 +217,9 @@ onUnmounted(() => {
             </div>
           </div>
           <button type="button" class="glass-button perk-arrow" aria-label="Next perk" :aria-disabled="firstVisible === lastStart"
-            @click="browse(1)">&#8250;</button>
+            @click="browse(1)">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 3 7.5 6l-3 3" /></svg>
+          </button>
         </div>
       </div>
     </section>
@@ -355,10 +357,23 @@ onUnmounted(() => {
 .perk-card:focus-visible { outline-offset: -4px; }
 
 .perk-arrow {
+  display: grid;
+  place-items: center;
+  width: 32px;
   min-height: 44px;
-  padding: 3px 10px;
+  padding: 0;
   border-radius: 12px;
-  font-size: 1.5rem;
+}
+
+.perk-arrow svg {
+  display: block;
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .perk-arrow[aria-disabled="true"] { opacity: 0.45; cursor: default; }

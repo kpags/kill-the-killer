@@ -15,6 +15,7 @@ import { recordHidingExit } from './parkHiding.js'
 import { isBasketballSpot, simulateBasketballShot } from '../shared/basketball.js'
 import { isFiringRangeSpot, rangeAttempts, rangeCoordinate, rangePoints, rangeResultMs, rangeShotDelayMs } from '../shared/firingRange.js'
 import { hasPerk, normalizePerkSlots } from '../shared/perks.js'
+import { checkXray, finishGluttonyServing, resetXray, xrayView } from './parkPerks.js'
 
 const staminaLimit = 100
 const profileRange = 36
@@ -81,6 +82,7 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
     matchEndsAt: startedAt + parkMatchMs, overtimeRound: 0,
     npcs: new Map(), walkers: [], crowdRespawns: [], npcPanics: new Map(), random,
   }
+  for (const actor of roster.values()) resetXray(actor, startedAt)
   refreshParkTargets(game, 0, true)
   spawnParkNpcs(game)
   return game
@@ -216,6 +218,7 @@ export function playParkAction(game, playerId, action, now) {
     return 'You cannot perform an action right now.'
   }
   if (!parkActions.includes(action)) return 'That action is unavailable.'
+  actor.gluttonyServings = 0
   endInteraction(actor, now)
   stopParkInput(actor)
   const variant = actionVariants[Math.floor(game.random() * actionVariants.length)]
@@ -259,6 +262,7 @@ export function interactInPark(game, playerId, now) {
   const isSeat = spot.type.main === 'sitting'
   const seat = isSeat ? claimSeat(game, actor, spot) : null
   if (isSeat && !seat) return `${spot.name} is full.`
+  actor.gluttonyServings = 0
   actor.spotId = spot.id
   stopParkInput(actor)
   if (spot.hiding) {
@@ -266,6 +270,7 @@ export function interactInPark(game, playerId, now) {
     actor.mode = 'hide'
     actor.pose = 'idle'
     actor.hideUntil = now + hideLimit
+    actor.assassinReady = hasPerk(actor, 'assassin') && game.random() < 0.1
   } else if (seat) {
     actor.mode = 'sit'
     actor.pose = 'sit'
@@ -372,6 +377,7 @@ export function stepPark(game, elapsedMs, now) {
     }
     if (actor.mode === 'hide' && now >= actor.hideUntil) endInteraction(actor, now)
     if (actor.mode === 'consume' && now - actor.actionStartedAt >= animationDuration(actor.color, actor.pose)) {
+      finishGluttonyServing(actor, now)
       endInteraction(actor, now)
     }
     const hidingMs = Math.min(elapsedMs, actor.profileHideMs)
@@ -425,6 +431,9 @@ export function stepPark(game, elapsedMs, now) {
     const ordinaryMs = elapsedMs - hidingMs - sprintMs
     const profileChange = (profileRate(game, actor, previous) * ordinaryMs - 8 * sprintMs + hideProfileRate * hidingMs) / 1000
     adjustProfile(actor, profileChange)
+  }
+  if (!game.result) {
+    for (const actor of game.players.values()) if (isLiving(actor)) checkXray(game, actor, now)
   }
   stepParkNpcs(game, elapsedMs, now)
 }
@@ -488,22 +497,43 @@ export function parkView(game, playerId, now) {
       && (other === actor || other.mode !== 'hide')
       && (!restricted || game.npcs.has(other.id) || other === actor
         || other.life === 'dying' || other.combat || other.pose === 'sprint'))
-  const projectiles = game.projectiles.filter((shot) => shot.area === area)
+  const projectiles = game.projectiles.filter((shot) => shot.area === area && (!shot.covert || shot.attackerId === playerId))
+  const clouds = game.smokeClouds.filter((cloud) => cloud.area === area && cloud.endsAt > now)
+  const instincts = instinctCues(game, actor, target, actors, smokeObscured)
+  const xrayReveal = !game.result && !smokeObscured ? xrayView(game, actor, now) : undefined
+  const active = {
+    gas_mask: clouds.some(({ ownerId }) => ownerId !== actor.id),
+    roller_skates: actor.pose === 'walk' || actor.pose === 'sprint',
+    athletic: !actor.combat && (actor.pose === 'sprint' || actor.stamina < staminaLimit),
+    prey_instincts: instincts?.some(({ prey }) => prey),
+    predator_instincts: instincts?.some(({ predator }) => predator),
+    gluttony: actor.gluttonyUntil > now,
+    assassin: actor.mode === 'hide' && actor.assassinReady,
+    'x-ray vision': Boolean(xrayReveal),
+  }
+  const activePerks = !game.result && isLiving(actor)
+    ? actor.perks.filter((perk) => perk && (active[perk] || actor.perkUseUntil?.[perk] > now))
+    : []
   return {
     area,
     serverTime: now,
     crowdReacting: Boolean(game.npcPanics.get(area)?.hasWitnesses),
     heartbeatIntervalMs: heartbeatInterval(game, actor),
     perks: actor.perks,
-    instinctCues: instinctCues(game, actor, target, actors, smokeObscured),
+    activePerks,
+    instinctCues: instincts,
+    xrayReveal,
+    intimidatedUntil: isLiving(actor) && actor.intimidatedUntil > now ? actor.intimidatedUntil : undefined,
+    revealedPlayers: [...game.players.values()]
+      .filter((other) => other !== actor && isLiving(other) && other.assassinRevealUntil > now)
+      .map(({ id, name, area }) => ({ id, name, area })),
     equippedItem: actor.equippedItem,
     smokeObscured,
     smokeOpaque,
     smokeUntil,
-    smokeClouds: game.smokeClouds.filter((cloud) => cloud.area === area && cloud.endsAt > now)
-      .map(({ x, y, startedAt, endsAt, ownerId }) => ({
-        x, y, startedAt, endsAt, ...(gasMask && ownerId !== actor.id && { transparent: true }),
-      })),
+    smokeClouds: clouds.map(({ x, y, startedAt, endsAt, ownerId }) => ({
+      x, y, startedAt, endsAt, ...(gasMask && ownerId !== actor.id && { transparent: true }),
+    })),
     itemReadyAt: { ...actor.itemReadyAt },
     blowgunCooldownMs: actor.blowgunCooldownMs,
     blowgunTraces: projectiles.filter(({ itemId }) => itemId === blowgunItem)
@@ -511,7 +541,7 @@ export function parkView(game, playerId, now) {
     rockThrows: projectiles.filter(({ itemId }) => itemId === rockItem)
       .map(({ from, to, startedAt, hitAt }) => ({ from, to, startedAt, hitAt })),
     penaltyUntil,
-    penaltySounds: penaltySoundsFor(game, playerId, now),
+    penaltySounds: penaltySoundsFor(actor, now),
     penaltyFadeAt: !penaltyUntil && actor.penaltyUntil + penaltyFadeMs > now ? actor.penaltyUntil : undefined,
     penaltyNotices,
     combatFeed: [...game.combatFeed.values()].flat().filter(({ expiresAt }) => expiresAt > now)
@@ -554,13 +584,14 @@ export function parkView(game, playerId, now) {
     hidingMs: Math.ceil(Math.max(0, actor.hideUntil - now)),
     hidingCooldownMs: Math.max(0, Math.ceil(actor.hideReadyAt - now)),
     actors: actors.map(({ id, color, area: actorArea, x, y, facing, pose, mode, animationOffset, actionStartedAt,
-      life, combat, vanishesAt, generation, poison, rockStunnedUntil, penaltyUntil: modelPenaltyUntil }) => ({
+      life, combat, vanishesAt, generation, poison, rockStunnedUntil, penaltyUntil: modelPenaltyUntil, assassinRevealUntil }) => ({
       id, color, area: actorArea, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10,
       facing, pose, hidden: mode === 'hide', animationOffset, life: life ?? 'alive',
       combat: combat ? { startedAt: combat.startedAt, endsAt: combat.endsAt } : null,
       actionStartedAt: actionStartedAt ?? undefined,
       oneShot: mode === 'panic' && actionStartedAt != null ? true : undefined,
       ...(modelPenaltyUntil > now ? { penaltyGlowUntil: modelPenaltyUntil } : {}),
+      ...(id !== playerId && assassinRevealUntil > now && isLiving({ life }) ? { exposed: true } : {}),
       ...(poison ? { poisonedAt: poison.hitAt, poisonedUntil: poison.endsAt, poisonImpact: poison.impact } : {}),
       ...(rockStunnedUntil > now && (!life || life === 'alive') ? {
         pose: 'stun', groundPose: pose, combat: { startedAt: rockStunnedUntil - stunMs, endsAt: rockStunnedUntil }, oneShot: undefined,

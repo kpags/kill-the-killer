@@ -76,7 +76,7 @@ export function poisonBlink(actor, now, reducedMotion) {
 }
 
 export function equippedAttackRange(item, area, perks) {
-  if (item === 'fist') return perks?.includes('gomu_gomu') ? attackRange * 1.8 : attackRange
+  if (item === 'fist') return perks?.includes('gomu_gomu') ? attackRange * 2.2 : attackRange
   if (item === blowgunItem) return blowgunRange(area)
   return item === rockItem ? rockRange : 0
 }

@@ -19,6 +19,8 @@ import { isFiringRangeSpot } from '../shared/firingRange.js'
 import './parkActivity.css'
 import { createParkRenderer, loadParkArt } from './parkRenderer.js'
 import { nearestModel } from './parkPicking.js'
+import { perkIcon, perkName } from './perkArt.js'
+import { perkDescriptions } from '../shared/perks.js'
 import inventory from '../data/inventory.json'
 import { smokeItem } from '../shared/smoke.js'
 
@@ -77,6 +79,11 @@ const hitmanColumns = [
 ]
 const inventoryImages = import.meta.glob('../assets/images/inventory/**/*.png', { eager: true, import: 'default', query: '?url' })
 const equippedItem = computed(() => props.state?.equippedItem ?? 'fist')
+const equippedPerks = computed(() => props.state?.perks?.filter(Boolean) ?? [])
+const perkTooltip = ref(null)
+let perkHoldTimer
+let perkTouch
+const intimidated = computed(() => props.state?.intimidatedUntil > props.state?.serverTime)
 const touchLandscape = window.matchMedia('(hover: none) and (any-pointer: coarse) and (orientation: landscape)')
 const mobileLandscape = ref(touchLandscape.matches)
 const touchMelee = computed(() => mobileLandscape.value && inventory[equippedItem.value]?.type.sub === 'melee')
@@ -236,8 +243,38 @@ function release() {
 
 function clearHeldControls() {
   playerListOpen.value = null
+  clearPerkTooltip()
   closeInventory()
   release()
+}
+
+function showPerkTooltip(slot, perk) {
+  const rect = slot.getBoundingClientRect()
+  perkTooltip.value = { perk, x: rect.left + rect.width / 2, bottom: window.innerHeight - rect.top + 8 }
+}
+
+function clearPerkTooltip() {
+  clearTimeout(perkHoldTimer)
+  perkTouch = null
+  perkTooltip.value = null
+}
+
+function startPerkHold(event, perk) {
+  if (event.pointerType !== 'touch' || perkTouch) return
+  const slot = event.currentTarget
+  slot.setPointerCapture(event.pointerId)
+  perkTouch = { id: event.pointerId, x: event.clientX, y: event.clientY }
+  perkHoldTimer = setTimeout(() => showPerkTooltip(slot, perk), 450)
+}
+
+function movePerkHold(event) {
+  if (event.pointerId === perkTouch?.id && Math.hypot(event.clientX - perkTouch.x, event.clientY - perkTouch.y) > 10) {
+    clearPerkTooltip()
+  }
+}
+
+function endPerkHold(event) {
+  if (event.pointerId === perkTouch?.id) clearPerkTooltip()
 }
 
 function releaseMovement() {
@@ -766,6 +803,7 @@ onMounted(async () => {
 onUnmounted(() => {
   disposed = true
   clearTimeout(noticeTimeout)
+  clearPerkTooltip()
   release()
   cancelAnimationFrame(frameId)
   window.clearInterval(repeatInput)
@@ -903,19 +941,27 @@ defineExpose({ readState })
       </svg>
       <canvas ref="canvas" tabindex="0" :aria-label="'Park · ' + (area?.name ?? 'loading')"
         @pointermove="hover" @pointerleave="clearHover" @pointercancel="clearHover" @click="attack" />
-      <aside v-if="!penaltyActive && state?.penaltyNotices?.length" class="park-penalty-feed" aria-label="NPC penalties">
+      <div v-if="intimidated" class="park-intimidation" aria-hidden="true"></div>
+      <aside v-if="(!penaltyActive && state?.penaltyNotices?.length) || state?.revealedPlayers?.length"
+        class="park-penalty-feed" aria-label="Exposed locations">
         <ul role="log">
-          <li v-for="notice in state.penaltyNotices" :key="notice.id">{{ notice.name }} at {{ areas[notice.area].name }}</li>
+          <template v-if="!penaltyActive">
+            <li v-for="notice in state.penaltyNotices" :key="notice.id">{{ notice.name }} at {{ areas[notice.area].name }}</li>
+          </template>
+          <li v-for="player in state.revealedPlayers" :key="player.id">{{ player.name }} revealed at {{ areas[player.area].name }}</li>
         </ul>
       </aside>
       <div class="park-stage-notices">
         <aside class="park-combat-feed" aria-label="Combat feed">
           <ul role="log">
-            <li v-for="entry in state?.combatFeed" :key="entry.id">
+            <li v-for="entry in state?.combatFeed" :key="entry.id" :class="{ 'park-player-left': entry.kind === 'player-left' }">
               <span :style="{ color: playerNameColors[entry.actor.color] }">{{ entry.actor.name }}</span>
-              {{ entry.kind === 'killer-stun' ? ' stunned ' : ' killed ' }}
-              <span v-if="entry.target" :style="{ color: playerNameColors[entry.target.color] }">{{ entry.target.name }}</span>
-              <span v-else>an NPC</span>
+              <template v-if="entry.kind === 'player-left'"> leaves the game</template>
+              <template v-else>
+                {{ entry.kind === 'killer-stun' ? ' stunned ' : ' killed ' }}
+                <span v-if="entry.target" :style="{ color: playerNameColors[entry.target.color] }">{{ entry.target.name }}</span>
+                <span v-else>an NPC</span>
+              </template>
             </li>
           </ul>
         </aside>
@@ -963,18 +1009,32 @@ defineExpose({ readState })
           :style="{ '--joystick-x': `${joystick.x * 30}%`, '--joystick-y': `${joystick.y * 30}%` }"></span>
       </div>
 
-      <ol class="park-inventory-bar" aria-label="Inventory slots">
-        <li v-for="[key, item] in inventorySlots" :key="key">
-          <button type="button" class="park-inventory-slot" :aria-pressed="key === equippedItem"
-            :aria-label="`Equip ${item.name}`" :title="item.name"
-            :disabled="!canAct || !artReady || reconnecting || Boolean(pauseScreen) || actionsOpen || inventoryOpen"
-            @pointerup="isTouchReleaseInButton($event) && equipItem(key)" @click="$event.pointerType !== 'touch' && equipItem(key)">
-            <img :src="inventoryImages[`../${item.display_image}`]" alt="" draggable="false" />
-            <span v-if="cooldownSweeps[key] < 360" class="park-inventory-cooldown"
-              :style="{ '--cooldown-sweep': `${cooldownSweeps[key]}deg` }" role="img" aria-label="Recharging"></span>
-          </button>
-        </li>
-      </ol>
+      <div class="park-loadout">
+        <ol class="park-inventory-bar" aria-label="Inventory slots">
+          <li v-for="[key, item] in inventorySlots" :key="key">
+            <button type="button" class="park-inventory-slot" :aria-pressed="key === equippedItem"
+              :aria-label="`Equip ${item.name}`" :title="item.name"
+              :disabled="!canAct || !artReady || reconnecting || Boolean(pauseScreen) || actionsOpen || inventoryOpen"
+              @pointerup="isTouchReleaseInButton($event) && equipItem(key)" @click="$event.pointerType !== 'touch' && equipItem(key)">
+              <img :src="inventoryImages[`../${item.display_image}`]" alt="" draggable="false" />
+              <span v-if="cooldownSweeps[key] < 360" class="park-inventory-cooldown"
+                :style="{ '--cooldown-sweep': `${cooldownSweeps[key]}deg` }" role="img" aria-label="Recharging"></span>
+            </button>
+          </li>
+        </ol>
+        <ul v-if="equippedPerks.length" class="park-perk-bar" aria-label="Equipped perks">
+          <li v-for="perk in equippedPerks" :key="perk" class="park-perk-slot"
+            :class="{ 'park-perk-active': state.activePerks?.includes(perk) }" tabindex="0" :aria-description="perkDescriptions[perk]"
+            @pointerenter="$event.pointerType === 'mouse' && showPerkTooltip($event.currentTarget, perk)"
+            @pointerleave="$event.pointerType === 'mouse' && clearPerkTooltip()"
+            @focus="$event.currentTarget.matches(':focus-visible') && showPerkTooltip($event.currentTarget, perk)" @blur="clearPerkTooltip"
+            @pointerdown="startPerkHold($event, perk)" @pointermove="movePerkHold" @pointerup="endPerkHold"
+            @pointercancel="endPerkHold" @lostpointercapture="endPerkHold" @contextmenu.prevent>
+            <img v-if="perkIcon(perk)" :src="perkIcon(perk)" :alt="perkName(perk)" draggable="false" />
+            <span v-else>{{ perkName(perk) }}</span>
+          </li>
+        </ul>
+      </div>
 
       <div class="park-touch-actions" role="group" aria-label="Touch controls">
         <button type="button" class="glass-button park-button park-touch-button park-touch-sprint" aria-label="Sprint"
@@ -1002,6 +1062,11 @@ defineExpose({ readState })
         </button>
       </div>
     </footer>
+    <div v-if="perkTooltip && !state?.result" class="park-perk-tooltip" role="tooltip"
+      :style="{ '--perk-tooltip-x': `${perkTooltip.x}px`, bottom: `${perkTooltip.bottom}px` }">
+      <strong>{{ perkName(perkTooltip.perk) }}</strong>
+      <p>{{ perkDescriptions[perkTooltip.perk] }}</p>
+    </div>
 
     <dialog ref="actionsDialog" class="park-actions-dialog" aria-label="Actions"
       @cancel.prevent="closeActions" @click.self="closeActions">
@@ -1103,6 +1168,7 @@ defineExpose({ readState })
       </section>
     </dialog>
 
+    <div v-if="state?.activePerks?.includes('gluttony') && !reconnecting" class="park-rage-edge" aria-hidden="true"></div>
     <div v-if="heartbeatOpacity > 0" class="park-heartbeat-edge" :style="{ opacity: heartbeatOpacity }" aria-hidden="true"></div>
     <div v-if="state?.killFlashAt != null && !reconnecting" :key="state.killFlashAt"
       class="park-kill-flash" :style="{ '--flash-duration': `${killFlashMs}ms` }" aria-hidden="true"></div>
@@ -1383,16 +1449,25 @@ defineExpose({ readState })
   background: #201e28;
 }
 
-.park-inventory-bar {
+.park-loadout {
   display: flex;
+  align-items: center;
   justify-content: center;
+  gap: 30px;
+  padding: 7px 10px max(7px, env(safe-area-inset-bottom));
+}
+
+.park-inventory-bar,
+.park-perk-bar {
+  display: flex;
   gap: clamp(6px, 1.5vw, 10px);
   margin: 0;
-  padding: 7px 10px max(7px, env(safe-area-inset-bottom));
+  padding: 0;
   list-style: none;
 }
 
-.park-inventory-slot {
+.park-inventory-slot,
+.park-perk-slot {
   position: relative;
   display: grid;
   place-items: center;
@@ -1403,15 +1478,45 @@ defineExpose({ readState })
   border-radius: 12px;
   background: #312b39;
   overflow: hidden;
-  touch-action: manipulation;
 }
 
-.park-inventory-slot[aria-pressed="true"] {
+.park-inventory-slot { touch-action: manipulation; }
+.park-perk-slot {
+  text-align: center;
+  font-size: 0.65rem;
+  overflow-wrap: anywhere;
+  touch-action: none;
+  pointer-events: auto;
+}
+
+.park-perk-tooltip {
+  --tooltip-width: min(16rem, calc(100vw - 16px));
+  --tooltip-inset: calc(var(--tooltip-width) / 2 + 8px);
+  position: fixed;
+  z-index: 3;
+  left: clamp(var(--tooltip-inset), var(--perk-tooltip-x), calc(100vw - var(--tooltip-inset)));
+  width: var(--tooltip-width);
+  padding: 8px 10px;
+  transform: translateX(-50%);
+  border: 1px solid #e8b583;
+  border-radius: 10px;
+  background: #2b1819;
+  color: #fff7ed;
+  font-size: 0.84rem;
+  line-height: 1.35;
+  pointer-events: none;
+}
+
+.park-perk-tooltip p { margin: 4px 0 0; }
+
+.park-inventory-slot[aria-pressed="true"],
+.park-perk-active {
   outline: 4px solid #ffda42;
   outline-offset: -4px;
 }
 
-.park-inventory-slot img {
+.park-inventory-slot img,
+.park-perk-slot img {
   width: 100%;
   height: 100%;
   object-fit: contain;
@@ -1431,7 +1536,7 @@ defineExpose({ readState })
   background: color-mix(in srgb, #171717 calc(var(--penalty-grayscale) * 100%), #101728);
 }
 
-.park-penalized > :not(.park-stage, .park-victim-cue, .park-winner, .park-poison-edge, .park-heartbeat-edge),
+.park-penalized > :not(.park-stage, .park-victim-cue, .park-winner, .park-poison-edge, .park-heartbeat-edge, .park-rage-edge),
 .park-penalized .park-stage > :not(canvas, .park-stage-notices),
 .park-penalized .park-notice,
 .park-penalized dialog::backdrop {
@@ -1440,6 +1545,16 @@ defineExpose({ readState })
 
 .park-effect-defs {
   position: absolute;
+  pointer-events: none;
+}
+
+.park-intimidation {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(ellipse, #b5c0c43b 14%, #838f96a8 55%, #101019f0 100%);
+  box-shadow: inset 0 0 65px 24px #05070cbb;
+  backdrop-filter: blur(4px) saturate(0.5);
   pointer-events: none;
 }
 
@@ -1468,6 +1583,10 @@ defineExpose({ readState })
   gap: 8px;
   pointer-events: none;
 }
+
+.park-game:has(.park-winner) .park-stage-notices { z-index: 5; }
+.park-game:has(.park-winner) .park-stage-notices > :not(.park-combat-feed),
+.park-game:has(.park-winner) .park-combat-feed li:not(.park-player-left) { display: none; }
 
 .park-penalty-status {
   max-width: calc(100% - 24px);
@@ -1601,7 +1720,8 @@ defineExpose({ readState })
 
 .park-kill-flash,
 .park-poison-edge,
-.park-heartbeat-edge {
+.park-heartbeat-edge,
+.park-rage-edge {
   position: fixed;
   inset: 0;
   z-index: 2;
@@ -1619,6 +1739,11 @@ defineExpose({ readState })
 
 .park-poison-edge {
   box-shadow: inset 0 0 clamp(28px, 7vmin, 72px) clamp(5px, 1.3vmin, 14px) #ff203bbf;
+}
+
+.park-rage-edge {
+  box-shadow: inset 0 0 clamp(54px, 14vmin, 132px) clamp(14px, 4.2vmin, 42px) #ee1738d9;
+  animation: park-rage-pulse 1.2s ease-in-out infinite;
 }
 
 .park-victim-cue {
@@ -1722,10 +1847,20 @@ defineExpose({ readState })
   100% { opacity: 0; }
 }
 
+@keyframes park-rage-pulse {
+  0%, 100% { opacity: 0.22; }
+  50% { opacity: 0.9; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .park-kill-flash {
     animation: none;
     opacity: 0.38;
+  }
+
+  .park-rage-edge {
+    animation: none;
+    opacity: 0.55;
   }
 }
 
@@ -2093,6 +2228,7 @@ defineExpose({ readState })
     --park-control-inset: max(30px, env(safe-area-inset-bottom));
     --park-inventory-size: clamp(44px, min(12dvh, 9vw), 60px);
     --park-touch-size: calc(var(--park-inventory-size) + 4px);
+    --park-perk-size: clamp(29px, 9dvh, 42px);
     min-height: 0;
   }
 
@@ -2158,11 +2294,17 @@ defineExpose({ readState })
     pointer-events: none;
   }
 
-  .park-inventory-bar {
-    gap: clamp(3px, 1vw, 8px);
+  .park-loadout {
+    flex-direction: column-reverse;
+    gap: 5px;
     margin-bottom: var(--park-inventory-inset);
     padding: 0;
   }
+
+  .park-inventory-bar { gap: clamp(3px, 1vw, 8px); }
+  .park-perk-bar { gap: 5px; pointer-events: none; }
+  .park-perk-slot { width: var(--park-perk-size); padding: 3px; border-radius: 8px; opacity: 0.62; }
+  .park-perk-active { opacity: 0.95; }
 
   .park-inventory-slot {
     width: var(--park-inventory-size);
@@ -2209,5 +2351,8 @@ defineExpose({ readState })
   }
 
   .park-lifecycle { bottom: calc(var(--park-inventory-size) + var(--park-inventory-inset) + 6px); }
+  .park-game:has(.park-perk-bar) .park-lifecycle {
+    bottom: calc(var(--park-inventory-size) + var(--park-inventory-inset) + var(--park-perk-size) + 11px);
+  }
 }
 </style>

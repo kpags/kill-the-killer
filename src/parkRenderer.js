@@ -577,6 +577,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         ctx.filter = 'none'
         paintPenaltyGlow(actor, penaltyGlowStrength(glowUntil, serverNow))
       }
+      if (actor.exposed) paintOutline(actor, '#ffd070', 3 * mapPixelsPerCssPixel / modelScale)
       if (actor.id === playerId) {
         paintOutline(actor, playerOutlineColor, playerOutlineWidth * mapPixelsPerCssPixel / modelScale)
       } else if (actor.id === meleeTargetId) {
@@ -667,6 +668,16 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       }
       paintOutline(preview, playerOutlineColor, playerOutlineWidth * mapPixelsPerCssPixel / preview.scale)
       paintFrame(ctx, preview.atlas, preview.frame, -80, -footRow)
+      ctx.restore()
+    }
+    const revealed = state.xrayReveal && hidingPreview(area, state.xrayReveal, state.xrayReveal.spotId, time, modelScale)
+    if (revealed) {
+      ctx.save()
+      ctx.globalAlpha = 0.65
+      ctx.translate(revealed.x, revealed.y)
+      ctx.scale(revealed.facing * revealed.scale, revealed.scale)
+      paintOutline(revealed, '#aeeaff', 2 * mapPixelsPerCssPixel / revealed.scale)
+      paintFrame(ctx, revealed.atlas, revealed.frame, -80, -footRow)
       ctx.restore()
     }
     if (state.smokeClouds?.length) paintSmokeClouds(ctx, art, state.smokeClouds, serverNow)

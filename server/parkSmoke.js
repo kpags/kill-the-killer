@@ -23,6 +23,7 @@ export function useSmokeInPark(game, playerId, now) {
   if (actor.penaltyUntil > now) return 'Items are disabled during a penalty.'
   if (actor.equippedItem !== smokeItem) return 'Equip Smoke first.'
   if (actor.itemReadyAt[smokeItem] > now) return 'Smoke is recharging.'
+  actor.gluttonyServings = 0
   actor.itemReadyAt[smokeItem] = now + smokeCooldownMs
   game.smokeClouds.push({ x: actor.x, y: actor.y, ownerId: actor.id, area: actor.area,
     startedAt: now, endsAt: now + smokeDurationMs })

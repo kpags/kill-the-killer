@@ -9,20 +9,10 @@ export function queueParkSound(game, area, kind, listenerId) {
 }
 
 export function setPenaltySound(game, actor) {
-  const listeners = new Set([actor.id])
-  for (const [hunterId, targetId] of game.targets) {
-    if (targetId === actor.id) listeners.add(hunterId)
-  }
-  actor.penaltySound = { id: game.penaltySequence, variant: Math.random(), listeners }
+  actor.penaltySound = { id: game.penaltySequence, variant: Math.random() }
 }
 
-export function penaltySoundsFor(game, playerId, now) {
-  const sounds = []
-  for (const actor of game.players.values()) {
-    const { penaltySound, penaltyUntil } = actor
-    if (penaltyUntil > now && penaltySound?.listeners.has(playerId)) {
-      sounds.push({ id: penaltySound.id, variant: penaltySound.variant, expiresAt: penaltyUntil })
-    }
-  }
-  return sounds.length ? sounds : undefined
+export function penaltySoundsFor(actor, now) {
+  const { penaltySound, penaltyUntil } = actor
+  if (penaltyUntil > now && penaltySound) return [{ ...penaltySound, expiresAt: penaltyUntil }]
 }

@@ -923,7 +923,7 @@ test('an NPC penalty survives Hitman death and respawn with the same deadline', 
   assert.equal(parkView(game, '1', 5500).penaltyNotices[0].area, respawned.area)
 })
 
-test('penalties expose visible models and share one sound with only the penalized player and their hunters', () => {
+test('penalties expose visible models and play a private clip for the penalized player', () => {
   const game = emptyGame('Hitman')
   const actor = game.players.get('0')
   game.targets.set('2', actor.id)
@@ -933,8 +933,8 @@ test('penalties expose visible models and share one sound with only the penalize
   const [penalty] = parkView(game, actor.id, 100).penaltySounds
   assert.ok(penalty.variant >= 0 && penalty.variant < 1)
   assert.equal(penalty.expiresAt, 10_100)
-  assert.deepEqual(parkView(game, '2', 100).penaltySounds, [penalty])
-  assert.deepEqual(parkView(game, '3', 100).penaltySounds, [penalty])
+  assert.equal(parkView(game, '2', 100).penaltySounds, undefined)
+  assert.equal(parkView(game, '3', 100).penaltySounds, undefined)
   assert.equal(parkView(game, '1', 100).penaltySounds, undefined)
   assert.deepEqual(game.soundEvents.get(0).map(({ kind }) => kind), ['kill'])
   game.soundEvents.clear()
@@ -949,7 +949,7 @@ test('penalties expose visible models and share one sound with only the penalize
   actor.area = 1
   assert.equal(actorSeenBy('2', 100).penaltyGlowUntil, 10_100)
   assert.deepEqual(parkView(game, actor.id, 10_099).penaltySounds, [penalty])
-  assert.deepEqual(parkView(game, '2', 10_099).penaltySounds, [penalty])
+  assert.equal(parkView(game, '2', 10_099).penaltySounds, undefined)
   assert.equal(parkView(game, actor.id, 10_100).penaltySounds, undefined)
   assert.equal(parkView(game, '2', 10_100).penaltySounds, undefined)
 })

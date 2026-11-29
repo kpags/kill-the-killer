@@ -5,7 +5,7 @@ import { capacity, compareMaps, normalizeInviteCode, normalizePlayerName, roomSt
 import { winnerDisplayMs } from '../shared/combat.js'
 import { createParkSession, interactInPark, lockFiringRangeInPark, parkView, playParkAction, setParkInput,
   shootBasketballInPark, stepPark, stopParkInput } from './parkSession.js'
-import { advanceParkCombat, attackInPark, equipParkItem, spectateInPark } from './parkCombat.js'
+import { advanceParkCombat, attackInPark, equipParkItem, removeParkPlayer, spectateInPark } from './parkCombat.js'
 import { useSmokeInPark } from './parkSmoke.js'
 import { normalizePerkSlots } from '../shared/perks.js'
 
@@ -117,15 +117,24 @@ export function createLobbyServer({
 
   function removePlayer(player) {
     const room = player.room
-    updateMatchDeadline(room.game, performance.now())
-    if (player.id === room.hostId) {
-      closeRoom(room, 'The host left the room.', player)
-    } else {
-      room.slots[room.slots.indexOf(player)] = null
-      room.game?.players.delete(player.id)
-      detach(player)
-      broadcast(room)
+    const index = room.slots.indexOf(player)
+    if (index < 0) return
+    const wasHost = player.id === room.hostId
+    if (wasHost && !room.game) return closeRoom(room, 'The host left the room.', player)
+
+    const now = performance.now()
+    updateMatchDeadline(room.game, now)
+    room.slots[index] = null
+    if (room.game) removeParkPlayer(room.game, player.id, now)
+    detach(player)
+    if (wasHost) {
+      const humans = room.slots.filter((member) => member && !member.isBot)
+      const nextHost = humans.find((member) => member.socket) ?? humans[0]
+      if (!nextHost) return closeRoom(room)
+      room.hostId = nextHost.id
     }
+    broadcast(room)
+    if (room.game) broadcastPark(room, now)
   }
 
   function addHuman(socket, room, index, perks) {
@@ -258,6 +267,18 @@ export function createLobbyServer({
         const index = message.index
         if (!Number.isInteger(index) || room.slots[index] !== null) return reject('That slot is unavailable.')
         room.slots[index] = { id: randomUUID(), name: `Bot${index + 1}`, ready: true, isBot: true }
+        break
+      }
+      case 'kick': {
+        if (!isHost) return reject('Only the host can kick players or bots.')
+        const index = room.slots.findIndex((member) => member && member.id === message.playerId && member !== player)
+        if (index < 0) return reject('That player cannot be kicked.')
+        const member = room.slots[index]
+        room.slots[index] = null
+        if (!member.isBot) {
+          send(member.socket, { type: 'room_closed', reason: 'The host kicked you from the room.' })
+          detach(member)
+        }
         break
       }
       case 'rename': {

@@ -71,6 +71,54 @@ async function ready(client, playerId) {
   assert.equal((await client.command('set_ready', { playerId, ready: true })).error, undefined)
 }
 
+test('only the host can kick another lobby player or bot and the kicked session cannot resume', { timeout: 5000 }, async (context) => {
+  const connect = await setup(context)
+  const host = await connect()
+  const created = await host.command('create')
+  const guest = await connect()
+  const joined = await guest.command('join', { code: created.room.code })
+  assert.equal((await host.command('add_bot', { index: 2 })).error, undefined)
+  const bot = (await guest.waitFor(({ room }) => room?.slots[2]?.isBot)).room.slots[2]
+  assert.match((await guest.command('kick', { playerId: bot.id })).error, /Only the host/)
+  assert.match((await host.command('kick', { playerId: created.playerId })).error, /cannot be kicked/)
+  assert.equal((await host.command('kick', { playerId: bot.id })).error, undefined)
+  await guest.waitFor(({ room }) => room?.slots[2] === null)
+  assert.equal((await host.command('kick', { playerId: joined.playerId })).error, undefined)
+  assert.match((await guest.waitFor(({ type }) => type === 'room_closed')).reason, /host kicked you/)
+  assert.equal((await host.command('add_bot', { index: 1 })).error, undefined)
+  const replacement = await connect()
+  assert.equal((await replacement.command('resume', { token: joined.token })).code, 'SESSION_ENDED')
+})
+
+test('a human departure is announced and the last remaining player wins in either mode', { timeout: 5000 }, async (context) => {
+  const connect = await setup(context, { createGame: createGameWithPlayersInMain, reconnectGraceMs: 150 })
+  for (const modeId of ['Hitman', 'last_man_standing']) {
+    const host = await connect()
+    const created = await host.command('create')
+    const guest = await connect()
+    const joined = await guest.command('join', { code: created.room.code })
+    assert.equal((await host.command('select_mode', { modeId })).error, undefined)
+    await ready(host, created.playerId)
+    await ready(guest, joined.playerId)
+    assert.equal((await host.command('start')).error, undefined)
+    const first = await guest.waitFor(({ type }) => type === 'park')
+    const leavingHostColor = first.state.actors.find(({ id }) => id === created.playerId).color
+    if (modeId === 'Hitman') {
+      host.socket.close()
+      await guest.waitFor(({ room }) => room?.slots[0]?.connected === false)
+    } else {
+      assert.equal((await host.command('leave')).error, undefined)
+    }
+    const newHost = await guest.waitFor(({ room }) => room?.hostId === joined.playerId)
+    assert.equal(newHost.room.slots[0], null)
+    const { state } = await guest.waitFor(({ state }) => state?.result)
+    assert.equal(state.result.winners[0].id, joined.playerId)
+    assert.deepEqual(state.combatFeed.map(({ kind, actor }) => ({ kind, actor })), [
+      { kind: 'player-left', actor: { name: 'Player 1', color: leavingHostColor } },
+    ])
+  }
+})
+
 test('room memberships carry validated perk slots into matches and retain them on resume', { timeout: 5000 }, async (context) => {
   const connect = await setup(context)
   const host = await connect()
@@ -218,7 +266,7 @@ test('Actions wheel commands broadcast the same chosen clip and stop on movement
   assert.equal(playerIn(update).actionStartedAt, undefined)
 })
 
-test('the penalty clip reaches only the penalized player and their assigned hunter', { timeout: 5000 }, async (context) => {
+test('the penalty clip reaches the penalized player and stays private even from their assigned hunter', { timeout: 5000 }, async (context) => {
   const connect = await setup(context, { createGame: createGameWithPlayersInMain })
   const host = await connect()
   const created = await host.command('create')
@@ -244,16 +292,18 @@ test('the penalty clip reaches only the penalized player and their assigned hunt
   assert.equal((await host.command('attack', { actorId: victim.id })).error, undefined)
   const hunter = guests[hunterIndex].client
   const bystander = guests[1 - hunterIndex].client
-  const [ownPenalty, hunterPenalty, glowing] = await Promise.all([
+  const seesGlow = ({ state }) =>
+    state?.actors.find(({ id }) => id === created.playerId)?.penaltyGlowUntil > state?.serverTime
+  const [ownPenalty, hunterView, bystanderView] = await Promise.all([
     host.waitFor(({ state }) => state?.penaltySounds?.length),
-    hunter.waitFor(({ state }) => state?.penaltySounds?.length),
-    bystander.waitFor(({ state }) =>
-      state?.actors.find(({ id }) => id === created.playerId)?.penaltyGlowUntil > state?.serverTime),
+    hunter.waitFor(seesGlow),
+    bystander.waitFor(seesGlow),
   ])
-  assert.deepEqual(hunterPenalty.state.penaltySounds, ownPenalty.state.penaltySounds)
   assert.equal(ownPenalty.state.penaltySounds[0].expiresAt, ownPenalty.state.penaltyUntil)
-  assert.equal(glowing.state.penaltyUntil, undefined)
-  assert.equal(glowing.state.penaltySounds, undefined)
+  for (const { state } of [hunterView, bystanderView]) {
+    assert.equal(state.penaltyUntil, undefined)
+    assert.equal(state.penaltySounds, undefined)
+  }
   const audio = ({ type, sounds }) => type === 'park_sounds' && sounds.some(({ kind }) => kind === 'kill')
   const [hunterAudio, bystanderAudio] = await Promise.all([hunter.waitFor(audio), bystander.waitFor(audio)])
   assert.deepEqual(hunterAudio.sounds, bystanderAudio.sounds)
@@ -582,7 +632,8 @@ test('host Start opens Park for the current roster and reconnect recovers the sa
   assert.equal(restored.state.area, game.state.area)
   assert.ok((actor.x - original.x) * direction > 0)
   await host.command('leave')
-  await replacement.waitFor(({ type }) => type === 'room_closed')
+  await replacement.waitFor(({ room }) => room?.hostId === joined.playerId)
+  await replacement.waitFor(({ state }) => state?.combatFeed.some(({ kind }) => kind === 'player-left'))
 })
 
 test('a solo player can complete Last Man Standing against an Add Bot opponent', { timeout: 12_000 }, async (context) => {

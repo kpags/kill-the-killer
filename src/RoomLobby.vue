@@ -90,6 +90,18 @@ async function addBot(index, event) {
   }
 }
 
+async function kickPlayer(player, event) {
+  const usedKeyboard = event.detail === 0
+  const slot = event.currentTarget.closest('li')
+  if (!await run(() => props.command('kick', { playerId: player.id }))) return
+  drafts.delete(player.id)
+  if (invalidPlayer.value === player.id) invalidPlayer.value = null
+  if (usedKeyboard) {
+    await nextTick()
+    slot.querySelector('button.slot-action')?.focus()
+  }
+}
+
 function saveName(player, event) {
   const input = event.currentTarget
   if (!drafts.has(player.id)) return
@@ -219,6 +231,9 @@ defineExpose({ focusHeading, readState })
                 </div>
                 <span v-else-if="player" class="other-player">{{ player.name }}</span>
                 <span v-else class="empty-slot">Empty slot</span>
+                <button v-if="isHost && player && player.id !== playerId" type="button" class="glass-button slot-kick"
+                  :aria-label="`Kick ${player.name}`" :title="`Kick ${player.name}`" :disabled="reconnecting"
+                  @click="kickPlayer(player, $event)">×</button>
 
                 <button
                   v-if="player?.id === playerId"
@@ -459,6 +474,23 @@ h2 {
   border-radius: 50%;
   background: #2a1513a1;
   font-size: 0.8125rem;
+}
+
+.player-slot:has(.slot-kick) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.slot-kick {
+  grid-area: 1 / 3;
+  align-self: start;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 9px;
+  font-size: 1.25rem;
+  line-height: 1;
 }
 
 .player-info {

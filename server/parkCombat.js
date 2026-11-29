@@ -1,14 +1,15 @@
 import { areas, constrain, randomGroundPoint } from '../shared/park.js'
-import { animationDuration, blowgunFlightMs, blowgunItem,
+import { animationDuration, attackRange, blowgunFlightMs, blowgunItem,
   blowgunTraceFadeMs, blowgunWindupMs, combatFeedbackDuration, deathFadeMs, equippedAttackRange, inAttackRange, isLiving,
   isRockStunned, itemCooldownMs, npcPenaltyMs, penaltyNoticeLimit, poisonMs, respawnDelayMs, rockFlightMs, rockItem, rockWindupMs,
   stunMs, targetSearchMs, victimCueEndsAt } from '../shared/combat.js'
 import { adjustProfile, profileBarSize, profileKillAward } from '../shared/profile.js'
 import { queueNpcPanic } from './parkNpcs.js'
-import { finishHitmanMatch, resolveLastManStanding } from './parkMatch.js'
+import { finishHitmanMatch, resolveLastManStanding, resolveParkDeparture } from './parkMatch.js'
 import { queueParkSound, setPenaltySound } from './parkSounds.js'
 import { smokeObscuredUntil } from './parkSmoke.js'
 import { recordHidingExit } from './parkHiding.js'
+import { flashPerk, intimidateNearby, resetXray } from './parkPerks.js'
 import { hasPerk } from '../shared/perks.js'
 import inventory from '../data/inventory.json' with { type: 'json' }
 
@@ -27,6 +28,14 @@ function addCombatFeed(game, kind, { name, color }, now, target) {
     expiresAt: now + combatFeedMs,
   })
   game.combatFeed.set(kind, entries.slice(-combatFeedLimit))
+}
+
+export function removeParkPlayer(game, playerId, now) {
+  const player = game.players.get(playerId)
+  if (!player) return
+  game.players.delete(playerId)
+  if (!player.isBot) addCombatFeed(game, 'player-left', player, now)
+  resolveParkDeparture(game, now)
 }
 
 function addCombatFeedback(actor, kind, text, now, { points, subject = actor } = {}) {
@@ -97,6 +106,7 @@ function beginCombat(actor, pose, now, extra = {}) {
   recordHidingExit(actor, now)
   releaseActivity(actor)
   actor.mode = 'combat'
+  actor.gluttonyServings = 0
   actor.pose = pose
   actor.combat = { startedAt: now, endsAt: now + animationDuration(actor.color, pose), ...extra }
 }
@@ -106,11 +116,12 @@ function finishCombat(actor) {
   Object.assign(actor, { mode: 'free', pose: 'idle', combat: null, input: stopped })
 }
 
-function killModel(game, victim, { actor, isTarget, killerName, killerColor }, now) {
+function killModel(game, victim, { actor, isTarget, killerName, killerColor, covert }, now) {
   const isNpc = game.npcs.has(victim.id)
   if (!isNpc && game.modeId === 'Hitman') victim.deaths++
   victim.poison = null
   beginCombat(victim, 'death', now)
+  victim.gluttonyUntil = 0
   Object.assign(victim, {
     life: 'dying',
     vanishesAt: victim.combat.endsAt + deathFadeMs,
@@ -126,9 +137,10 @@ function killModel(game, victim, { actor, isTarget, killerName, killerColor }, n
   }
   if (actor && isNpc) {
     adjustProfile(actor, -20)
-    applyNpcPenalty(game, actor, now)
+    if (!covert && !(actor.gluttonyUntil > now)) applyNpcPenalty(game, actor, now)
   }
   if (actor && isTarget) {
+    intimidateNearby(game, actor, victim, now)
     if (game.modeId === 'last_man_standing') addCombatFeedback(actor, 'target-killed', 'Target\nKilled', now)
     else if (game.modeId === 'Hitman') {
       const award = profileKillAward(actor.profile)
@@ -150,19 +162,28 @@ function killModel(game, victim, { actor, isTarget, killerName, killerColor }, n
 function fireProjectile(game, actor, victim, isTarget, now) {
   const itemId = actor.equippedItem
   const throwingRock = itemId === rockItem
+  const covert = !throwingRock && actor.mode === 'hide' && actor.assassinReady
   const startedAt = now + (throwingRock ? rockWindupMs : blowgunWindupMs)
   actor.facing = Math.sign(victim.x - actor.x) || actor.facing
   game.projectiles.push({
     itemId, area: actor.area, attackerId: actor.id, killerName: actor.name, killerColor: actor.color, isTarget,
     victimId: victim.id, generation: victim.generation ?? 0,
+    covert,
     from: { x: actor.x, y: actor.y, facing: actor.facing }, to: { x: victim.x, y: victim.y },
     startedAt, hitAt: startedAt + (throwingRock ? rockFlightMs : blowgunFlightMs),
   })
   const cooldown = !throwingRock && hasPerk(actor, 'extra_ammo') && game.random() < 0.25 ? 3000 : itemCooldownMs[itemId]
   actor.itemReadyAt[itemId] = now + cooldown
   if (!throwingRock) actor.blowgunCooldownMs = cooldown
-  beginCombat(actor, throwingRock ? 'throw' : 'blowgun', now)
-  queueParkSound(game, actor.area, throwingRock ? 'rock-used' : 'blowgun-used')
+  if (cooldown === 3000) flashPerk(actor, 'extra_ammo', now)
+  if (covert) {
+    actor.assassinShot = true
+    actor.gluttonyServings = 0
+    actor.combat = { startedAt: now, endsAt: now + animationDuration(actor.color, 'blowgun') }
+  } else {
+    beginCombat(actor, throwingRock ? 'throw' : 'blowgun', now)
+  }
+  queueParkSound(game, actor.area, throwingRock ? 'rock-used' : 'blowgun-used', covert ? actor.id : undefined)
 }
 
 function recordPlayerStun(game, actor, victim, now, defensive) {
@@ -175,8 +196,16 @@ function recordPlayerStun(game, actor, victim, now, defensive) {
   }
 }
 
-function helmetBlocksStun(game, victim, attackerId) {
-  return hasPerk(victim, 'helmet') && game.targets.get(victim.id) === attackerId && game.random() < 0.3
+function helmetBlocksStun(game, victim, attackerId, now) {
+  if (!hasPerk(victim, 'helmet') || game.targets.get(victim.id) !== attackerId || game.random() >= 0.3) return false
+  flashPerk(victim, 'helmet', now)
+  return true
+}
+
+function dodgeAttack(game, victim, now) {
+  if (!hasPerk(victim, 'dodgeball_artist') || game.random() >= 0.25) return false
+  flashPerk(victim, 'dodgeball_artist', now)
+  return true
 }
 
 function stunWithRock(game, shot, victim) {
@@ -189,7 +218,7 @@ function stunWithRock(game, shot, victim) {
     victim.rockStunnedUntil = endsAt
     if (source) addCombatFeedback(source, 'stun', 'Stunned', hitAt)
   } else {
-    if (helmetBlocksStun(game, victim, attackerId)) return
+    if (helmetBlocksStun(game, victim, attackerId, hitAt)) return
     beginCombat(victim, 'stun', hitAt, { endsAt })
     if (!victim.isBot) victim.victimCue = { kind: 'stunned', startedAt: hitAt, holdUntil: endsAt }
     if (source) recordPlayerStun(game, source, victim, hitAt, game.targets.get(victim.id) === attackerId)
@@ -206,12 +235,15 @@ function advanceProjectiles(game, now) {
     if (targetInArea && victim.mode !== 'hide') shot.to = { x: victim.x, y: victim.y }
     if (now >= shot.hitAt) {
       shot.resolved = true
-      if (targetInArea && shot.itemId === rockItem) stunWithRock(game, shot, victim)
-      else if (targetInArea && !victim.poison) {
+      const rock = shot.itemId === rockItem
+      if (!targetInArea || (!rock && victim.poison) || dodgeAttack(game, victim, shot.hitAt)) return now < keepUntil
+      if (rock) stunWithRock(game, shot, victim)
+      else {
         const approach = Math.sign(shot.from.x - shot.to.x)
         const pose = approach === victim.facing ? 'face-hit' : 'head-hit'
         victim.poison = { attackerId: shot.attackerId, killerName: shot.killerName, killerColor: shot.killerColor, isTarget: shot.isTarget,
-          hitAt: shot.hitAt, endsAt: shot.hitAt + poisonMs, impact: { pose, facing: victim.facing } }
+          hitAt: shot.hitAt, endsAt: shot.hitAt + poisonMs, impact: { pose, facing: victim.facing },
+          ...(shot.covert && { covert: true }) }
       }
     }
     return now < keepUntil
@@ -222,15 +254,16 @@ function advanceProjectiles(game, now) {
     .sort((first, second) => first.poison.endsAt - second.poison.endsAt)
   for (const victim of expired) {
     if (game.result) break
-    const { attackerId, isTarget, killerName, killerColor, endsAt } = victim.poison
+    const { attackerId, isTarget, killerName, killerColor, endsAt, covert } = victim.poison
     const actor = game.players.get(attackerId)
     if (isTarget || game.npcs.has(victim.id)) {
       if (isTarget && hasPerk(victim, 'antidote') && game.random() < 0.5) {
         victim.poison = null
+        flashPerk(victim, 'antidote', endsAt)
         addCombatFeedback(victim, 'information', 'Antidote saved you', endsAt)
         continue
       }
-      killModel(game, victim, { actor, isTarget, killerName, killerColor }, endsAt)
+      killModel(game, victim, { actor, isTarget, killerName, killerColor, covert }, endsAt)
       if (isTarget && !victim.isBot) queueParkSound(game, victim.area, 'blowgun-death', victim.id)
     } else {
       victim.poison = null
@@ -281,9 +314,11 @@ export function attackInPark(game, playerId, actorId, now, itemId) {
   const defensiveStun = !lethal && game.targets.get(victim.id) === actor.id
   actor.facing = Math.sign(victim.x - actor.x) || actor.facing
   beginCombat(actor, lethal ? 'kill' : 'punch', now)
+  if (range > attackRange && !inAttackRange(actor, victim, attackRange)) flashPerk(actor, 'gomu_gomu', now)
+  if (dodgeAttack(game, victim, now)) return
   if (lethal) {
     killModel(game, victim, { actor, isTarget, killerName: actor.name, killerColor: actor.color }, now)
-  } else if (!helmetBlocksStun(game, victim, actor.id)) {
+  } else if (!helmetBlocksStun(game, victim, actor.id, now)) {
     victim.facing = -actor.facing
     beginCombat(victim, 'pre-stun', now, { stun: defensiveStun })
     queueParkSound(game, actor.area, 'pre-stun')
@@ -304,7 +339,9 @@ function respawn(game, actor, now) {
     life: 'alive', pose: 'idle', mode: 'free', combat: null,
     vanishesAt: null, respawnAt: null, respawnedAt: now, stamina: 100, profile: profileBarSize, profileHideMs: 0,
     recoveryMs: 0, exhausted: false, generation: (actor.generation ?? 0) + 1,
+    gluttonyServings: 0, gluttonyUntil: 0, intimidatedUntil: 0, assassinRevealUntil: 0, perkUseUntil: {},
   })
+  resetXray(actor, now)
 }
 
 export function advanceParkCombat(game, now) {
@@ -336,7 +373,8 @@ export function advanceParkCombat(game, now) {
         continue
       }
     }
-    finishCombat(actor)
+    if (actor.mode === 'hide') actor.combat = null
+    else finishCombat(actor)
   }
   resolveLastManStanding(game, now)
   refreshParkTargets(game, now)

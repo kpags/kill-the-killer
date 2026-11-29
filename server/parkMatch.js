@@ -18,6 +18,12 @@ export function finishHitmanMatch(game) {
   finishMatch(game, leaders, game.matchEndsAt)
 }
 
+export function resolveParkDeparture(game, now) {
+  if (game.result) return
+  if (game.players.size === 1) finishMatch(game, [...game.players.values()], now)
+  else resolveLastManStanding(game, now)
+}
+
 export function resolveLastManStanding(game, now) {
   if (game.modeId !== 'last_man_standing' || game.initialPlayerCount < 2 || game.result) return
   const living = [...game.players.values()].filter(isLiving)
