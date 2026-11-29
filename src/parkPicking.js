@@ -1,4 +1,4 @@
-import { inAttackRange, isLiving } from '../shared/combat.js'
+import { attackDistance, inAttackRange, isLiving } from '../shared/combat.js'
 
 export function frameAt(atlas, ms, once = false) {
   if (once && ms >= atlas.duration) return atlas.durations.length - 1
@@ -32,4 +32,19 @@ export function pickModel(actors, local, point, scale, alphaAt, retainedHover = 
 
 export function hoverOpacity(elapsedMs, reducedMotion) {
   return reducedMotion ? 0.8 : (1 + Math.sin(elapsedMs * Math.PI / 500)) / 2
+}
+
+export function nearestModel(actors, local, range) {
+  if (!isLiving(local) || !range) return null
+  let closest = null
+  let closestDistance = Infinity
+  for (const actor of actors) {
+    if (actor.id === local.id || actor.hidden || !isLiving(actor)) continue
+    const distance = attackDistance(local, { ...actor, pose: actor.groundPose ?? actor.pose })
+    if (distance <= range && distance < closestDistance) {
+      closest = actor.id
+      closestDistance = distance
+    }
+  }
+  return closest
 }

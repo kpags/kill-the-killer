@@ -49,6 +49,11 @@ const singleEffects = {
   'smoke-used': 'items/smoke/used.mp3',
   'rock-used': 'items/rock/used.mp3',
   'rock-hit': 'items/rock/hit.mp3',
+  'basketball-miss': 'basketball_activity/bad_shot.mp3',
+  'basketball-score': 'basketball_activity/good_shot.mp3',
+  'firing-finish': 'firing_range_activity/finish.mp3',
+  'firing-shot': 'firing_range_activity/gun_shot.mp3',
+  'firing-line-stop': 'firing_range_activity/line_stop.mp3',
 }
 for (const [kind, file] of Object.entries(singleEffects)) {
   combatTracks[kind] = [combatAssets[`../assets/sounds/in_game/${file}`]]

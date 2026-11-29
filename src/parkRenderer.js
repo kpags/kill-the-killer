@@ -14,8 +14,9 @@ const narrowSceneWidth = areas[0].width
 const narrowViewport = window.matchMedia('(max-width: 640px)')
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const feedbackColors = { rating: '#ffffff', stun: '#ffe452', 'target-killed': '#ffffff', 'not-the-target': '#ff9f43', information: '#ffffff' }
-const penaltyGlowPadding = 22
+const outlinePadding = 22
 const penaltyGlowColor = '#ff1737'
+const meleeOutlineColor = '#FF735C'
 const blowgunHeadHeight = standingHeight * 0.81
 const blowgunImpactMs = 220
 
@@ -177,19 +178,21 @@ function distortScene(ctx, atlas, frame, strength, time) {
   }
 }
 
-function createPenaltyOutline(atlas, frame) {
+function createSpriteOutline(atlas, frame, color, radius) {
   const outline = document.createElement('canvas')
-  outline.width = atlas.width + penaltyGlowPadding * 2
-  outline.height = atlas.height + penaltyGlowPadding * 2
+  outline.width = atlas.width + outlinePadding * 2
+  outline.height = atlas.height + outlinePadding * 2
   const ctx = outline.getContext('2d')
-  for (const [x, y] of [[-8, 0], [8, 0], [0, -8], [0, 8], [-6, -6], [6, -6], [-6, 6], [6, 6]]) {
-    paintFrame(ctx, atlas, frame, penaltyGlowPadding + x, penaltyGlowPadding + y)
+  const diagonal = Math.round(radius / Math.SQRT2)
+  for (const [x, y] of [[-radius, 0], [radius, 0], [0, -radius], [0, radius],
+    [-diagonal, -diagonal], [diagonal, -diagonal], [-diagonal, diagonal], [diagonal, diagonal]]) {
+    paintFrame(ctx, atlas, frame, outlinePadding + x, outlinePadding + y)
   }
   ctx.globalCompositeOperation = 'source-in'
-  ctx.fillStyle = penaltyGlowColor
+  ctx.fillStyle = color
   ctx.fillRect(0, 0, outline.width, outline.height)
   ctx.globalCompositeOperation = 'destination-out'
-  paintFrame(ctx, atlas, frame, penaltyGlowPadding, penaltyGlowPadding)
+  paintFrame(ctx, atlas, frame, outlinePadding, outlinePadding)
   return outline
 }
 
@@ -295,20 +298,25 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
   let hoveredId = null
   let hoverStartedAt = 0
   const tints = new Map()
-  const penaltyOutlines = new WeakMap()
+  const outlines = new WeakMap()
 
-  function paintPenaltyGlow({ atlas, frame, opacity = 1 }, strength) {
-    let frames = penaltyOutlines.get(atlas)
+  function paintOutline({ atlas, frame }, color, radius) {
+    let frames = outlines.get(atlas)
     if (!frames) {
       frames = new Map()
-      penaltyOutlines.set(atlas, frames)
+      outlines.set(atlas, frames)
     }
-    if (!frames.has(frame)) frames.set(frame, createPenaltyOutline(atlas, frame))
+    const key = `${frame}:${color}`
+    if (!frames.has(key)) frames.set(key, createSpriteOutline(atlas, frame, color, radius))
+    ctx.drawImage(frames.get(key), -80 - outlinePadding, -footRow - outlinePadding)
+  }
+
+  function paintPenaltyGlow(actor, strength) {
     ctx.save()
-    ctx.globalAlpha = opacity * strength
+    ctx.globalAlpha = actor.opacity * strength
     ctx.shadowColor = penaltyGlowColor
     ctx.shadowBlur = 12
-    ctx.drawImage(frames.get(frame), -80 - penaltyGlowPadding, -footRow - penaltyGlowPadding)
+    paintOutline(actor, penaltyGlowColor, 8)
     ctx.restore()
   }
 
@@ -389,7 +397,9 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     }
   }
 
-  return function draw(state, time, playerId, showPrompt, pointer = null, pickAttack = false, gameplayNotice = null, attackRange) {
+  return function draw(state, time, playerId, {
+    showPrompt = false, pointer = null, pickAttack = false, gameplayNotice = null, attackRange = 0, meleeTargetId = null,
+  }) {
     const area = areas[state.area]
     const modelScale = atlasScale * area.modelScale
     const ratio = Math.min(2, window.devicePixelRatio || 1)
@@ -544,6 +554,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         ctx.filter = 'none'
         paintPenaltyGlow(actor, penaltyGlowStrength(glowUntil, serverNow))
       }
+      if (actor.id === meleeTargetId) paintOutline(actor, meleeOutlineColor, 12)
       if (penaltyStrength && !(penaltyActive && actor.id === playerId)) {
         // Apply the color filter on a sprite-sized canvas to keep the fade responsive.
         grayscaleCtx.clearRect(0, 0, 160, 136)

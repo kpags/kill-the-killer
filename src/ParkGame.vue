@@ -13,6 +13,7 @@ import { isBasketballSpot } from '../shared/basketball.js'
 import { isFiringRangeSpot } from '../shared/firingRange.js'
 import './parkActivity.css'
 import { createParkRenderer, loadParkArt } from './parkRenderer.js'
+import { nearestModel } from './parkPicking.js'
 import inventory from '../data/inventory.json'
 import { smokeItem } from '../shared/smoke.js'
 
@@ -71,6 +72,9 @@ const hitmanColumns = [
 ]
 const inventoryImages = import.meta.glob('../assets/images/inventory/**/*.png', { eager: true, import: 'default', query: '?url' })
 const equippedItem = computed(() => props.state?.equippedItem ?? 'fist')
+const touchLandscape = window.matchMedia('(hover: none) and (any-pointer: coarse) and (orientation: landscape)')
+const mobileLandscape = ref(touchLandscape.matches)
+const touchMelee = computed(() => mobileLandscape.value && inventory[equippedItem.value]?.type.sub === 'melee')
 const currentAttackRange = computed(() => equippedAttackRange(equippedItem.value, props.state?.area))
 const cooldowns = Object.entries(itemCooldownMs)
 const cooldownSweeps = reactive(Object.fromEntries(cooldowns.map(([item]) => [item, 360])))
@@ -151,6 +155,14 @@ const canAct = computed(() => alive.value && !props.state?.matchEnded && !playin
 const canMove = computed(() => canAct.value && ['free', 'action'].includes(props.state?.mode))
 const movementBlocked = computed(() => props.screenBlocked || props.reconnecting || !artReady.value || !canMove.value
   || Boolean(pauseScreen.value) || actionsOpen.value || inventoryOpen.value)
+const canAttack = computed(() => canAct.value && artReady.value && !props.screenBlocked && !props.reconnecting
+  && !pauseScreen.value && !actionsOpen.value && !inventoryOpen.value && !itemOnCooldown.value && !itemsDisabled.value)
+const meleeTargetId = computed(() => {
+  if (!touchMelee.value || !canAttack.value || props.state.smokeObscured) return null
+  const { actors } = props.state
+  const local = actors.find(({ id }) => id === props.playerId)
+  return nearestModel(actors, local, currentAttackRange.value)
+})
 const lifecycleNotice = computed(() => {
   if (props.state?.result || props.state?.victimCue?.kind === 'killed') return null
   if (props.state?.respawnMs) return `Respawning in ${Math.ceil(props.state.respawnMs / 1000)}s`
@@ -315,12 +327,10 @@ async function equipItem(itemId) {
   }
 }
 
-function tapInventorySlot(event, itemId) {
-  if (event.pointerType !== 'touch') return
+function isTouchReleaseInButton(event) {
+  if (event.pointerType !== 'touch') return false
   const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect()
-  if (event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom) {
-    equipItem(itemId)
-  }
+  return event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom
 }
 
 function releaseInventory(event) {
@@ -362,25 +372,31 @@ function clearHover() {
   hoveredActorId = null
 }
 
-async function attack(event) {
-  if (event.button !== 0 || !canAct.value || pauseScreen.value || actionsOpen.value || inventoryOpen.value
-    || activeCommand || props.reconnecting || !artReady.value || itemOnCooldown.value || itemsDisabled.value) return
-  const itemId = equippedItem.value
-  const usingSmoke = itemId === smokeItem
-  let actorId
-  if (!usingSmoke) {
-    if (!currentAttackRange.value || props.state.smokeObscured) return
-    pointer = pointAt(event)
-    const { attackId } = draw(props.state, performance.now(), props.playerId, false,
-      pointer, true, null, currentAttackRange.value)
-    if (!attackId) return
-    actorId = attackId
+function attack(event) {
+  if (event.button !== 0 || !canAttack.value || activeCommand || touchMelee.value) return
+  if (equippedItem.value === smokeItem) {
+    performAttack()
+    return
   }
+  if (!currentAttackRange.value || props.state.smokeObscured) return
+  pointer = pointAt(event)
+  const { attackId } = draw(props.state, performance.now(), props.playerId, {
+    pointer, pickAttack: true, attackRange: currentAttackRange.value,
+  })
+  if (attackId) performAttack(attackId)
+}
+
+function attackClosest() {
+  if (meleeTargetId.value && !activeCommand) performAttack(meleeTargetId.value)
+}
+
+async function performAttack(actorId) {
+  const itemId = equippedItem.value
   activeCommand = true
   releaseMovement()
   refocus()
   try {
-    if (usingSmoke) await props.command('use_smoke')
+    if (itemId === smokeItem) await props.command('use_smoke')
     else await props.command('attack', { actorId, itemId })
   } catch (failure) {
     showGameplayNotice(failure.message)
@@ -652,10 +668,13 @@ function render(now) {
     const label = overheadPrompt.value
     const { faded, head, hoveredId, serverNow, feedbackTop, notTargetFeedbackAt, smokeOpacity = 0,
       penaltyActive: penalized = false, penaltyStrength: strength = 0 } =
-      draw(props.state, now, props.playerId, Boolean(label),
-        pauseScreen.value || actionsOpen.value || inventoryOpen.value || props.reconnecting || itemOnCooldown.value
-          || itemsDisabled.value ? null : pointer,
-        false, gameplayNotice.value, currentAttackRange.value)
+      draw(props.state, now, props.playerId, {
+        showPrompt: Boolean(label),
+        pointer: canAttack.value && !touchMelee.value ? pointer : null,
+        gameplayNotice: gameplayNotice.value,
+        attackRange: currentAttackRange.value,
+        meleeTargetId: meleeTargetId.value,
+      })
     for (const [item, duration] of cooldowns) {
       const remaining = (props.state.itemReadyAt?.[item] ?? serverNow) - serverNow
       const fraction = Math.max(0, Math.min(1, remaining / duration))
@@ -703,8 +722,13 @@ function render(now) {
   frameId = requestAnimationFrame(render)
 }
 
+function updateTouchLayout() {
+  mobileLandscape.value = touchLandscape.matches
+}
+
 onMounted(async () => {
   refocus()
+  touchLandscape.addEventListener('change', updateTouchLayout)
   window.addEventListener('keydown', keyDown)
   window.addEventListener('keyup', keyUp)
   window.addEventListener('mouseup', releaseInventory)
@@ -737,6 +761,7 @@ onUnmounted(() => {
   release()
   cancelAnimationFrame(frameId)
   window.clearInterval(repeatInput)
+  touchLandscape.removeEventListener('change', updateTouchLayout)
   window.removeEventListener('keydown', keyDown)
   window.removeEventListener('keyup', keyUp)
   window.removeEventListener('mouseup', releaseInventory)
@@ -774,6 +799,7 @@ function readState() {
     respawnMs: props.state?.respawnMs,
     result: props.state?.result,
     hoveredActorId,
+    meleeTargetId: meleeTargetId.value,
     modelScale: area.value?.modelScale,
     pause: pauseScreen.value,
     actionsOpen: actionsOpen.value,
@@ -933,7 +959,7 @@ defineExpose({ readState })
           <button type="button" class="park-inventory-slot" :aria-pressed="key === equippedItem"
             :aria-label="`Equip ${item.name}`" :title="item.name"
             :disabled="!canAct || !artReady || reconnecting || Boolean(pauseScreen) || actionsOpen || inventoryOpen"
-            @pointerup="tapInventorySlot($event, key)" @click="$event.pointerType !== 'touch' && equipItem(key)">
+            @pointerup="isTouchReleaseInButton($event) && equipItem(key)" @click="$event.pointerType !== 'touch' && equipItem(key)">
             <img :src="inventoryImages[`../${item.display_image}`]" alt="" draggable="false" />
             <span v-if="cooldownSweeps[key] < 360" class="park-inventory-cooldown"
               :style="{ '--cooldown-sweep': `${cooldownSweeps[key]}deg` }" role="img" aria-label="Recharging"></span>
@@ -953,6 +979,13 @@ defineExpose({ readState })
           :disabled="!prompt || reconnecting" @click="interact">
           <svg class="park-control-icon" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M8 13V6a1.5 1.5 0 0 1 3 0v4-6a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v5-2a1.5 1.5 0 0 1 3 0v7a6 6 0 0 1-6 6h-1a5 5 0 0 1-4-2l-4.5-5.5a1.6 1.6 0 0 1 2.4-2.1L8 13z" />
+          </svg>
+        </button>
+        <button v-if="touchMelee" type="button" class="glass-button park-button park-touch-button park-touch-attack"
+          aria-label="Attack closest model" :disabled="!meleeTargetId"
+          @pointerup="isTouchReleaseInButton($event) && attackClosest()" @click="$event.pointerType !== 'touch' && attackClosest()">
+          <svg class="park-control-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 20a1.4 1.4 0 0 0 2 0l5-5-2-2-5 5a1.4 1.4 0 0 0 0 2zM7 12l5 5m-3-3 7-2 5-9-9 5-2 7" />
           </svg>
         </button>
         <button type="button" class="glass-button park-button park-touch-button park-touch-wheel" aria-label="Actions" aria-haspopup="dialog"
@@ -1040,9 +1073,9 @@ defineExpose({ readState })
     </dialog>
 
     <BasketballGame v-if="state?.basketball && !pauseScreen" :round="state.basketball" :shoot="shootBasketball"
-      :reconnecting="reconnecting" @close="interact" />
+      :play-sounds="playSounds" :reconnecting="reconnecting" @close="interact" />
     <FiringRangeGame v-if="state?.firingRange && !pauseScreen" :round="state.firingRange" :server-time="state.serverTime"
-      :lock-aim="lockFiringRange" :reconnecting="reconnecting" @close="interact" />
+      :lock-aim="lockFiringRange" :play-sounds="playSounds" :reconnecting="reconnecting" @close="interact" />
     <dialog ref="pauseDialog" class="park-pause-dialog" :class="{ 'park-controls-dialog': pauseScreen === 'controls' }"
       :aria-label="pauseScreen === 'settings' ? 'Settings' : pauseScreen === 'controls' ? 'Controls' : 'Pause menu'"
       @cancel.prevent="cancelPause">
@@ -2060,7 +2093,7 @@ defineExpose({ readState })
   .park-game {
     --park-inventory-inset: max(8px, env(safe-area-inset-bottom));
     --park-control-inset: max(30px, env(safe-area-inset-bottom));
-    --park-inventory-size: clamp(44px, 12dvh, 60px);
+    --park-inventory-size: clamp(44px, min(12dvh, 9vw), 60px);
     --park-touch-size: calc(var(--park-inventory-size) + 4px);
     min-height: 0;
   }
@@ -2140,19 +2173,19 @@ defineExpose({ readState })
   }
 
   .park-touch-actions {
-    --park-diamond-step: calc(0.75 * var(--park-touch-size) + 4px);
     display: grid;
-    grid-template-areas: ". sprint ." "interact . actions" ". scoreboard .";
-    grid-template-columns: repeat(3, var(--park-diamond-step));
-    grid-template-rows: repeat(3, var(--park-diamond-step));
+    grid-template-areas: ". sprint ." "interact attack actions" ". scoreboard .";
+    grid-template-columns: repeat(3, var(--park-touch-size));
+    grid-template-rows: repeat(3, var(--park-touch-size));
+    gap: 4px;
     place-items: center;
     justify-self: end;
     margin-bottom: var(--park-control-inset);
-    padding: calc((var(--park-touch-size) - var(--park-diamond-step)) / 2);
   }
 
   .park-touch-sprint { grid-area: sprint; }
   .park-touch-interact { grid-area: interact; }
+  .park-touch-attack { grid-area: attack; }
   .park-touch-wheel { grid-area: actions; }
   .park-touch-scoreboard { grid-area: scoreboard; }
 

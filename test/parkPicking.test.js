@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { combatPlaybackRate } from '../shared/combat.js'
-import { frameAt, hoverOpacity, pickModel } from '../src/parkPicking.js'
+import { frameAt, hoverOpacity, nearestModel, pickModel } from '../src/parkPicking.js'
 
 test('one-shot animations hold their final frame while repeating poses loop', () => {
   const atlas = { duration: 450, durations: Array(9).fill(50) }
@@ -91,4 +91,17 @@ test('a seated model can be picked from 20 pixels past its walkable approach poi
   assert.equal(pickModel([actor], local, point, 1, () => 255), 'seated')
   local.y = 265.01
   assert.equal(pickModel([actor], local, point, 1, () => 255), null)
+})
+
+test('mobile melee selects the closest living visible model using the same ground range as other attacks', () => {
+  const local = { id: 'self', area: 2, x: 167, y: 265 }
+  const away = { ...local, id: 'out-of-range', y: 285.01 }
+  const seated = { ...local, id: 'seated', y: 218, pose: 'stun', groundPose: 'sit' }
+  const close = { ...local, id: 'nearby', x: 172, y: 268 }
+  const others = [away, { ...local, id: 'different-area', area: 1 },
+    { ...local, id: 'dying', life: 'dying' }, { ...local, id: 'hidden', hidden: true }]
+  assert.equal(nearestModel([seated, ...others, local, close], local, 20), 'nearby')
+  assert.equal(nearestModel([...others, seated, local], local, 20), 'seated')
+  assert.equal(nearestModel(others, local, 20), null)
+  assert.equal(nearestModel([seated], { ...local, life: 'dying' }, 20), null)
 })

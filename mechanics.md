@@ -164,7 +164,7 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 
 - At the basketball stall in Playground, press **E** or tap **Interact** to open the basketball dialog. Hold the ball with the left mouse button, flick toward the hoop, and release. The direction and speed of the flick set the shot's angle and power.
 - The white dialog uses a 93.6-pixel backboard, a 51.7-pixel rim, and a close **×** in the top-right corner.
-- A clean basket scores 2 points. A basket after touching the rim scores 1 point. Both scoring shots trigger a quick confetti burst above the rim. A miss scores 0.
+- A clean basket scores 2 points. A basket after touching the rim scores 1 point. Both scoring shots trigger a quick confetti burst above the rim and play `good_shot.mp3`. A miss scores 0 and plays `bad_shot.mp3`. Both clips follow the player's **SFX** setting.
 - Each opening starts a new run. The stall starts with **Nobody: 0** and records the player's name and score when they set a new best in the current match. Other players see that record when they open the same stall.
 - Players remain exposed to their hunters while shooting. A kill, stun, Poisoned Blowgun hit, or Smoke exposure closes the dialog and ends the run. Saved records carry over to later runs in the same match.
 
@@ -174,6 +174,7 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - One second after the second lock, a trace and a small smoke puff mark the hit. The **N points** result blinks for two seconds before the next attempt.
 - Each opening gives the player five shots. From the bullseye outward, the six scoring areas award **25**, **15**, **12**, **10**, **8**, and **5** points. Shots outside the target score zero.
 - After the fifth shot's result, the final score blinks over the center of the target until the popup closes. **Interact to play again** appears above the target.
+- `line_stop.mp3` plays on each aim lock, `gun_shot.mp3` plays with the shot trace, and `finish.mp3` plays when the final score appears. These clips follow the player's **SFX** setting.
 - The match record starts at **Nobody: 0**. When a player beats it, the stall shows their name and score to anyone who opens the Firing Range.
 
 ### Park NPCs
@@ -197,7 +198,8 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - Deploying **Smoke** or throwing **Rock** plays the item's `used.mp3` for everyone in the area. Rock also plays `hit.mp3` there when it hits a player or NPC. Smoke's `affected.mp3` loops only for players inside another player's smoke and stops when they leave or the cloud expires. These clips follow the **SFX** setting.
 - Using **Poisoned Blowgun**, **Smoke**, or **Rock** starts a cooldown of 60, 15, or 10 seconds respectively. Each inventory slot greys out and clears clockwise as its item recharges, including while another item is equipped. The Inventory wheel shows the remaining seconds below the item's name until it is ready.
 
-- With **Fist** equipped, hover over a visible, living model within 20 map pixels of the player's ground position to pulse its color to `#910123`. The pulse continues as the model animates while the pointer stays within its pose silhouette. The distance does not change with screen size, camera zoom, or model scale. Reduced motion uses a steady tint. Click or tap the opaque part of the frontmost model to attack.
+- On desktop, with **Fist** equipped, hover over a visible, living model within 20 map pixels of the player's ground position to pulse its color to `#910123`. The pulse continues as the model animates while the pointer stays within its pose silhouette. The distance does not change with screen size, camera zoom, or model scale. Reduced motion uses a steady tint. Click the opaque part of the frontmost model to attack.
+- In mobile landscape, equipping a melee item adds a knife button in the center of the action buttons. The closest attackable model within range gets a thick `#FF735C` outline. Tap the knife button to attack that model. Other items use taps on the playfield or a model.
 - NPCs, assigned targets, and any seated player can be killed. Range for seated models uses the nearest walkable point to their seat. The attacker plays the updated `kill.gif` once at 1.3× speed (about 208ms). The victim plays `death.gif` once at 1.3× speed (about 346ms) in the direction they were facing when hit. The corpse then fades out over two seconds. A lethal attack also takes priority when both players have each other as targets.
 - Killing an NPC or assigned target briefly flashes red around the killer's screen edges.
 - An NPC penalty disables use of all equipped items until it expires. The room's penalty notice shows the penalized player's current area and updates when they cross into another area.

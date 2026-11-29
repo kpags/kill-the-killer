@@ -6,6 +6,7 @@ const props = defineProps({
   round: { type: Object, required: true },
   serverTime: { type: Number, required: true },
   lockAim: { type: Function, required: true },
+  playSounds: { type: Function, required: true },
   reconnecting: Boolean,
 })
 const emit = defineEmits(['close'])
@@ -39,8 +40,15 @@ const feedback = computed(() => {
 })
 let snapshotAt = performance.now()
 let frameId
+let disposed = false
 
 watch(() => props.serverTime, () => { snapshotAt = performance.now() }, { flush: 'sync' })
+watch(showingImpact, (visible) => {
+  if (visible) props.playSounds([{ kind: 'firing-shot' }])
+}, { flush: 'post' })
+watch(showingFinal, (visible) => {
+  if (visible) props.playSounds([{ kind: 'firing-finish' }])
+}, { flush: 'post' })
 
 function render(now) {
   clock.value = Math.max(clock.value, props.serverTime + Math.max(0, now - snapshotAt))
@@ -53,6 +61,7 @@ async function lock() {
   failure.value = ''
   try {
     await props.lockAim(clock.value)
+    if (!disposed) props.playSounds([{ kind: 'firing-line-stop' }])
   } catch (error) {
     failure.value = error.message
   } finally {
@@ -64,7 +73,10 @@ onMounted(() => {
   dialog.value.showModal()
   frameId = requestAnimationFrame(render)
 })
-onUnmounted(() => cancelAnimationFrame(frameId))
+onUnmounted(() => {
+  disposed = true
+  cancelAnimationFrame(frameId)
+})
 </script>
 
 <template>

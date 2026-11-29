@@ -5,6 +5,7 @@ import { basketballCourt as court, basketballFrameMs, basketballLaunch, simulate
 const props = defineProps({
   round: { type: Object, required: true },
   shoot: { type: Function, required: true },
+  playSounds: { type: Function, required: true },
   reconnecting: Boolean,
 })
 const emit = defineEmits(['close'])
@@ -29,6 +30,7 @@ let drag = null
 let flight = null
 let frameId
 let ctx
+let disposed = false
 
 watch(() => props.round.score, (score, previous) => {
   if (score > previous) celebrating.value = true
@@ -88,9 +90,17 @@ function paint() {
   paintRim()
 }
 
+function playShotSound(points) {
+  props.playSounds([{ kind: points ? 'basketball-score' : 'basketball-miss' }])
+}
+
 function render(now) {
   const age = now - flight.startedAt
-  const { frames, duration, points } = flight.shot
+  const { frames, duration, points, scoreAt } = flight.shot
+  if (!flight.outcomeReached && age >= (points ? scoreAt : duration)) {
+    flight.outcomeReached = true
+    if (flight.confirmed) playShotSound(points)
+  }
   if (age >= duration) {
     feedback.value = points === 2 ? 'Clean shot! +2' : points === 1 ? 'Off the rim! +1' : 'Missed. Try again.'
     resetBall()
@@ -155,12 +165,16 @@ async function releaseBall(event) {
   }
   drag = null
   held.value = false
-  flight = { shot: simulateBasketballShot(launch), startedAt: performance.now() }
+  const attempt = { shot: simulateBasketballShot(launch), startedAt: performance.now(), confirmed: false, outcomeReached: false }
+  flight = attempt
   flying.value = true
   frameId = requestAnimationFrame(render)
   try {
     await props.shoot(launch)
+    attempt.confirmed = true
+    if (!disposed && attempt.outcomeReached) playShotSound(attempt.shot.points)
   } catch (failure) {
+    if (disposed) return
     resetBall()
     feedback.value = failure.message
   }
@@ -176,7 +190,10 @@ onMounted(() => {
   paint()
 })
 
-onUnmounted(() => cancelAnimationFrame(frameId))
+onUnmounted(() => {
+  disposed = true
+  cancelAnimationFrame(frameId)
+})
 </script>
 
 <template>

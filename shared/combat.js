@@ -82,12 +82,16 @@ export function equippedAttackRange(item, area) {
 }
 
 export function inAttackRange(actor, other, range = attackRange) {
-  if (actor.area !== other.area) return false
+  return attackDistance(actor, other) <= range
+}
+
+export function attackDistance(actor, other) {
+  if (actor.area !== other.area) return Infinity
   // Seats can place a model outside the walkable ground. Measure from its approach point.
   const area = areas[actor.area]
   const from = actor.pose === 'sit' ? constrain(area, actor.x, actor.y) : actor
   const to = other.pose === 'sit' ? constrain(area, other.x, other.y) : other
-  return Math.hypot(from.x - to.x, from.y - to.y) <= range
+  return Math.hypot(from.x - to.x, from.y - to.y)
 }
 
 export function deathOpacity(actor, now) {
