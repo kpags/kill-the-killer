@@ -1,4 +1,4 @@
-import { isLiving, victimCueEndsAt } from '../shared/combat.js'
+import { isSurvivalContender, victimCueEndsAt } from '../shared/combat.js'
 
 export const parkMatchMs = 180_000
 const overtimeMs = 60_000
@@ -26,13 +26,13 @@ export function resolveParkDeparture(game, now) {
 
 export function resolveLastManStanding(game, now) {
   if (game.modeId !== 'last_man_standing' || game.initialPlayerCount < 2 || game.result) return
-  const living = [...game.players.values()].filter(isLiving)
-  if (living.length === 1) {
+  const contenders = [...game.players.values()].filter(isSurvivalContender)
+  if (contenders.length <= 1) {
     const displayAt = Math.max(now, ...[...game.players.values()].map((player) => Math.max(
       player.vanishesAt ?? now, player.victimCue?.kind === 'killed' ? victimCueEndsAt(player.victimCue) : now,
     )))
-    finishMatch(game, living, displayAt)
-  } else if (living.length > 1 && now >= game.matchEndsAt) {
+    finishMatch(game, contenders, displayAt)
+  } else if (now >= game.matchEndsAt) {
     const rounds = Math.floor((now - game.matchEndsAt) / overtimeMs) + 1
     game.overtimeRound += rounds
     game.matchEndsAt += rounds * overtimeMs

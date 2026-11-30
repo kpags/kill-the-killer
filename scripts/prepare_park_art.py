@@ -8,7 +8,7 @@ from collections import deque
 from pathlib import Path
 from statistics import median_low
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageSequence
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageSequence
 
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
@@ -34,6 +34,7 @@ POSES = {
     "face-hit": (("face_hit.gif",), 120),
     "throw": (("throw.gif",), 120),
     "kill": (("kill.gif",), 120),
+    "stab": (("stab.gif",), 120),
     "punch": (("punch.gif",), 120),
     "death": (("death.gif",), 120),
     "pre-stun": (("pre-stun.gif",), 120),
@@ -128,17 +129,17 @@ def atlas(name, frames, durations):
 def actor_atlas(color, pose, sources, body_height):
     frames = []
     durations = []
-    preserve_details = pose.startswith("phone-") or pose == "blowgun"
+    preserve_details = pose.startswith("phone-") or pose in {"blowgun", "stab"}
     consumable = pose in {"consume", "drink"}
     for source in sources:
         with Image.open(ASSETS / "stickmen" / color / source) as image:
             for frame in ImageSequence.Iterator(image):
                 duration = frame.info.get("duration", 100)
-                durations.append(max(1 if pose == "kill" else 40, duration))
+                durations.append(max(1 if pose in {"kill", "stab"} else 40, duration))
                 frames.append(actor_frame(frame, preserve_details=preserve_details, consumable=consumable))
     bounds = [frame.getchannel("A").getbbox() for frame in frames]
     original_bounds = bounds
-    combat = pose in {"kill", "punch", "death", "pre-stun", "stun", "throw"}
+    combat = pose in {"kill", "stab", "punch", "death", "pre-stun", "stun", "throw"}
     fixed_crop = combat or consumable or pose in {"phone-one", "blowgun", "head-hit", "face-hit"}
     if fixed_crop:
         # A common crop preserves the sprite's origin across frames.
@@ -184,22 +185,55 @@ def scene_atlas(folder):
     return atlas(folder.name, frames, durations)
 
 
-def smoke_atlases():
+def smoke_atlases(item="smoke", tint=(237, 236, 238)):
     source = ASSETS / "images" / "inventory" / "utilities" / "gif"
     for index, phase in enumerate(("start", "hold", "end"), start=1):
         frames = []
         durations = []
-        with Image.open(source / f"smoke_used_{index}.gif") as image:
+        with Image.open(source / f"{item}_used_{index}.gif") as image:
             for frame in ImageSequence.Iterator(image):
                 durations.append(20 if phase == "start" else frame.info.get("duration", 100))
                 # Remove the sprite-sheet border and use brightness as opacity for the black background.
-                light = frame.convert("L").crop((3, 3, image.width - 3, image.height - 3))
+                brightness = frame.convert("RGB").getchannel("G") if item == "tear_gas" else frame.convert("L")
+                light = brightness.crop((3, 3, image.width - 3, image.height - 3))
                 light = light.resize((256, 256), Image.Resampling.LANCZOS)
-                cloud = Image.new("RGBA", light.size, (237, 236, 238))
+                cloud = Image.new("RGBA", light.size, tint)
                 cloud.putalpha(light.point(lambda value: min(255, max(0, round((value - 7) * 1.12)))))
                 frames.append(cloud)
-        name = f"smoke-{phase}"
+        name = f"{item}-{phase}"
         yield name, atlas(name, frames, durations)
+
+
+def flashbang_atlas():
+    source = ASSETS / "images" / "inventory" / "utilities" / "gif" / "flashbang_used.gif"
+    frames = []
+    durations = []
+    with Image.open(source) as image:
+        for frame in ImageSequence.Iterator(image):
+            durations.append(frame.info.get("duration", 50))
+            light = ImageOps.fit(frame.convert("L"), (128, 128), Image.Resampling.LANCZOS)
+            flash = Image.new("RGBA", light.size, (255, 255, 255))
+            flash.putalpha(light.point(lambda value: max(0, value - 4)))
+            frames.append(flash)
+    return atlas("flashbang-used", frames, durations)
+
+
+def stab_impact_atlas():
+    source = ASSETS / "animation" / "killed" / "stab.gif"
+    frames = []
+    durations = []
+    with Image.open(source) as image:
+        for frame in ImageSequence.Iterator(image):
+            durations.append(frame.info.get("duration", 70))
+            impact = frame.convert("RGBA")
+            ink = impact.getchannel("R").point(lambda value: min(255, max(0, (value - 8) * 3)))
+            impact.putalpha(ink)
+            frames.append(impact)
+    bounds = [frame.getchannel("A").getbbox() for frame in frames]
+    bounds = [bound for bound in bounds if bound is not None]
+    crop = (min(b[0] for b in bounds), min(b[1] for b in bounds), max(b[2] for b in bounds), max(b[3] for b in bounds))
+    frames = [ImageOps.contain(frame.crop(crop), (128, 128), Image.Resampling.LANCZOS) for frame in frames]
+    return atlas("knife-hand-impact", frames, durations)
 
 
 def rock_atlas():
@@ -222,9 +256,11 @@ def main():
     parser.add_argument("--poses", nargs="+", choices=POSES, help="Update only these actor poses in existing atlases")
     parser.add_argument("--smoke", action="store_true", help="Update the smoke atlases in the existing manifest")
     parser.add_argument("--rock", action="store_true", help="Update the rock projectile atlas in the existing manifest")
+    parser.add_argument("--utility-effects", action="store_true", help="Update Tear Gas and Flashbang in the existing manifest")
+    parser.add_argument("--stab-impact", action="store_true", help="Update the stab hand effect in the existing manifest")
     args = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True)
-    incremental = args.poses or args.smoke or args.rock
+    incremental = args.poses or args.smoke or args.rock or args.utility_effects or args.stab_impact
     metadata = json.loads((OUTPUT / "atlases.json").read_text(encoding="utf-8")) if incremental else {
         folder.name: scene_atlas(folder)
         for folder in sorted((ASSETS / "maps" / "park").iterdir())
@@ -239,6 +275,11 @@ def main():
         metadata.update(smoke_atlases())
     if args.rock or not incremental:
         metadata["rock-projectile"] = rock_atlas()
+    if args.utility_effects or not incremental:
+        metadata.update(smoke_atlases("tear_gas", (123, 253, 51)))
+        metadata["flashbang-used"] = flashbang_atlas()
+    if args.stab_impact or not incremental:
+        metadata["knife-hand-impact"] = stab_impact_atlas()
     (OUTPUT / "atlases.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 
 

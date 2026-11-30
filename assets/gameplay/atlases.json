@@ -3080,5 +3080,166 @@
       60,
       60
     ]
+  },
+  "tear_gas-start": {
+    "width": 256,
+    "height": 256,
+    "columns": 4,
+    "durations": [
+      20,
+      20,
+      20,
+      20,
+      20,
+      20
+    ]
+  },
+  "tear_gas-hold": {
+    "width": 256,
+    "height": 256,
+    "columns": 4,
+    "durations": [
+      180,
+      180,
+      180,
+      180,
+      180,
+      180
+    ]
+  },
+  "tear_gas-end": {
+    "width": 256,
+    "height": 256,
+    "columns": 4,
+    "durations": [
+      70,
+      70,
+      70,
+      70,
+      70,
+      70
+    ]
+  },
+  "flashbang-used": {
+    "width": 128,
+    "height": 128,
+    "columns": 4,
+    "durations": [
+      50,
+      50,
+      50,
+      50,
+      50,
+      50
+    ]
+  },
+  "blue-stab": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20
+    ]
+  },
+  "green-stab": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20
+    ]
+  },
+  "orange-stab": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20
+    ]
+  },
+  "purple-stab": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20
+    ]
+  },
+  "red-stab": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20
+    ]
+  },
+  "yellow-stab": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20,
+      20
+    ]
+  },
+  "knife-hand-impact": {
+    "width": 108,
+    "height": 128,
+    "columns": 4,
+    "durations": [
+      70,
+      70,
+      70,
+      70,
+      70,
+      70
+    ]
   }
 }

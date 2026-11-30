@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { areas, colors, constrain, groundRange, walkSpeed } from '../shared/park.js'
 import { claimSeat } from './parkSeats.js'
-import { animationDuration, isLiving, isRockStunned, poisonSpeedFactor, screamPoses } from '../shared/combat.js'
+import { animationDuration, isLiving, isRockStunned, movementItemFactor, poisonSpeedFactor, screamPoses } from '../shared/combat.js'
 import { queueParkSound } from './parkSounds.js'
 
 const phonePoses = ['phone-one', 'phone-two', 'phone-three']
@@ -99,12 +99,13 @@ function chooseVisit(game, actor, area, direction) {
   return pick(destinations, game.random) ?? null
 }
 
-function walkTo(actor, area, goal, distance) {
+function walkTo(actor, area, goal, distance, now) {
   const dx = goal.x - actor.x
   const dy = goal.y - actor.y
   const length = Math.hypot(dx, dy)
   if (!length) return true
   if (actor.poison) distance *= poisonSpeedFactor
+  distance *= movementItemFactor(actor, now)
   const fraction = Math.min(1, distance / length)
   const x = actor.x + dx * fraction
   const y = actor.y + dy * fraction
@@ -166,14 +167,14 @@ function stepFoodVisit(game, actor, distance, now) {
   const area = areas[actor.area]
   const { point, origin, previous } = actor.foodVisit
   if (actor.mode === 'food-return') {
-    if (walkTo(actor, area, origin, distance)) {
+    if (walkTo(actor, area, origin, distance, now)) {
       Object.assign(actor, previous, { foodVisit: null })
       if (actor.crowd) updateConversation(game, actor.crowd.group)
     }
     return
   }
   if (actor.mode === 'food-walk') {
-    if (!walkTo(actor, area, point, distance)) return
+    if (!walkTo(actor, area, point, distance, now)) return
     if (foodStoreAvailable(game, actor.area, actor.spotId, actor)) {
       Object.assign(actor, { mode: 'consume', pose: 'consume', actionStartedAt: now })
       return
@@ -295,7 +296,7 @@ function stepPanic(game, areaIndex, panic, elapsedMs, now) {
     actor.actionStartedAt = null
     const edge = actor.fleeDirection < 0 ? area.left : area.right
     const distance = fleeSpeed * Math.min(elapsedMs, now - actor.screamEndsAt) / 1000
-    if (walkTo(actor, area, constrain(area, edge, actor.y), distance)) retireNpc(game, actor, Infinity)
+    if (walkTo(actor, area, constrain(area, edge, actor.y), distance, now)) retireNpc(game, actor, Infinity)
     else fleeing = true
   }
   if (!fleeing) panic.returnsAt = now + returnDelay
@@ -340,7 +341,7 @@ export function stepParkNpcs(game, elapsedMs, now) {
   const distance = walkSpeed * elapsedMs / 1000
   for (const actor of game.npcs.values()) {
     if (!actor.arrival || !isLiving(actor) || isRockStunned(actor, now)) continue
-    if (!walkTo(actor, areas[actor.area], actor.arrival, distance)) continue
+    if (!walkTo(actor, areas[actor.area], actor.arrival, distance, now)) continue
     actor.arrival = null
     updateConversation(game, actor.crowd.group)
   }
@@ -366,7 +367,7 @@ export function stepParkNpcs(game, elapsedMs, now) {
 
     const edge = slot.direction < 0 ? area.left : area.right
     const destination = slot.visit?.point ?? constrain(area, edge, actor.y)
-    if (!walkTo(actor, area, destination, distance)) continue
+    if (!walkTo(actor, area, destination, distance, now)) continue
     if (slot.visit) {
       startActivity(game, slot, now)
     } else {

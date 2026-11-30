@@ -2,10 +2,23 @@ import inventory from '../data/inventory.json' with { type: 'json' }
 
 export { inventory }
 export const blowgunItem = 'poisoned_blowgun'
+export const knifeItem = 'butterfly_knife'
+export const batItem = 'spiked_bat'
+export const pistolItem = 'pistol'
+export const spearItem = 'throwing_spear'
 export const rockItem = 'rock'
 export const smokeItem = 'smoke'
+export const tearGasItem = 'tear_gas'
+export const flashbangItem = 'flashbang'
 export const matchInventoryIds = ['fist', blowgunItem, smokeItem, rockItem]
 export const inventorySlotTypes = ['melee', 'range', 'utility', 'utility']
+export const deployedUtilityIds = [smokeItem, tearGasItem, flashbangItem]
+export const itemCooldownMs = Object.fromEntries(Object.entries(inventory)
+  .filter(([, item]) => item.cooldown_in_seconds != null)
+  .map(([id, item]) => [id, item.cooldown_in_seconds * 1000]))
+export const itemSkillCooldownMs = Object.fromEntries(Object.entries(inventory)
+  .filter(([, item]) => item.active_skill?.cooldown_in_seconds != null)
+  .map(([id, item]) => [id, item.active_skill.cooldown_in_seconds * 1000]))
 
 export function inventoryCategory(id) {
   if (typeof id !== 'string' || !Object.hasOwn(inventory, id)) return null

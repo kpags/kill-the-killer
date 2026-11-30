@@ -1,6 +1,6 @@
 import { hasPerk, xrayVisionPerk } from '../shared/perks.js'
 import { isLiving } from '../shared/combat.js'
-import { areas } from '../shared/park.js'
+import { areas, metersToMapPixels } from '../shared/park.js'
 
 const xrayIntervalMs = 10_000
 
@@ -47,7 +47,7 @@ export function finishGluttonyServing(actor, now) {
 export function intimidateNearby(game, killer, victim, now) {
   if (!hasPerk(killer, 'intimidation')) return
   const affected = [...game.players.values()].filter((other) => other !== killer && other !== victim && isLiving(other)
-    && other.area === victim.area && Math.hypot(other.x - victim.x, other.y - victim.y) <= 100)
+    && other.area === victim.area && Math.hypot(other.x - victim.x, other.y - victim.y) <= metersToMapPixels(1))
   if (!affected.length) return
   for (const other of affected) other.intimidatedUntil = Math.max(other.intimidatedUntil ?? 0, now + 3000)
   flashPerk(killer, 'intimidation', now, 3000)

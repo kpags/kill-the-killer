@@ -7,6 +7,7 @@ export const standingHeight = 83
 export const walkSpeed = 72
 export const sprintSpeed = 181.5
 export const gameplayFeedbackMs = 2000
+export const metersToMapPixels = (meters) => meters * 100
 const edgePadding = 45
 const spotRange = 21
 const storePoses = { food: 'consume', drink: 'drink', drinks: 'drink' }

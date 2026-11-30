@@ -1,0 +1,236 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { advanceParkCombat, attackInPark, equipParkItem, startParkItemSkill, stopParkItemSkill } from '../server/parkCombat.js'
+import { createParkSession, parkView, setParkInput, stepPark } from '../server/parkSession.js'
+import { useUtilityInPark } from '../server/parkSmoke.js'
+import { knifeBlinkOpacity, knifeImpactMs, knifeSkillRange, knifeTeleportBlinkMs, skillHoldMs } from '../shared/combat.js'
+import { batItem, blowgunItem, flashbangItem, inventory, knifeItem, pistolItem, rockItem, smokeItem, spearItem,
+  tearGasItem } from '../shared/inventory.js'
+import { metersToMapPixels, walkSpeed } from '../shared/park.js'
+import { flashbangBlindMs, flashbangRadius, flashbangSpriteMs, smokeDurationMs, utilitySizes } from '../shared/smoke.js'
+
+function match(inventory, mode = 'Hitman', count = 4, perks = []) {
+  const game = createParkSession(Array.from({ length: count }, (_, index) => ({
+    id: String(index), name: `Player ${index + 1}`, ...(index === 0 && { inventory, perks }),
+  })), () => 0.5, mode)
+  game.npcs.clear()
+  game.walkers.length = 0
+  const actors = [...game.players.values()]
+  for (const actor of actors) Object.assign(actor, { area: 0, x: 150, y: 290 })
+  game.targetOrder = actors.map(({ id }) => id)
+  game.targets = new Map(game.targetOrder.map((id, index, ids) => [id, ids[(index + 1) % ids.length]]))
+  return { game, actors }
+}
+
+test('map distances and utility art use the catalog scale and dimensions', () => {
+  assert.deepEqual([0.01, 0.1, 0.5, 1].map(metersToMapPixels), [1, 10, 50, 100])
+  assert.equal(flashbangRadius, 300)
+  assert.equal(knifeSkillRange, 1000)
+  assert.equal(flashbangSpriteMs, 300)
+  assert.deepEqual(utilitySizes[tearGasItem], { width: 170, height: 170 })
+  assert.deepEqual(utilitySizes[flashbangItem], { width: 30, height: 30 })
+})
+
+test('matches preserve inventory slot order and reject equipping unselected items', () => {
+  const slots = [null, blowgunItem, tearGasItem, flashbangItem]
+  const { game, actors: [owner, guest] } = match(slots)
+  assert.deepEqual(parkView(game, owner.id, 0).inventory, slots)
+  assert.equal(owner.equippedItem, blowgunItem)
+  assert.match(equipParkItem(game, owner.id, rockItem), /unavailable/)
+  assert.match(equipParkItem(game, owner.id, null), /unavailable/)
+  assert.deepEqual(parkView(game, guest.id, 0).inventory, ['fist', blowgunItem, smokeItem, rockItem])
+  assert.equal(equipParkItem(game, owner.id, tearGasItem), undefined)
+})
+
+test('Tear Gas protects its user, resets exposure on exit, and only awards assigned target kills', () => {
+  const { game, actors: [owner, victim, survivor, remote] } = match(['fist', blowgunItem, tearGasItem, rockItem])
+  victim.perks = ['gas_mask', null]
+  remote.area = 1
+  assert.equal(equipParkItem(game, owner.id, tearGasItem), undefined)
+  assert.equal(useUtilityInPark(game, owner.id, tearGasItem, 10), undefined)
+  assert.equal(owner.itemReadyAt[tearGasItem], 10 + inventory[tearGasItem].cooldown_in_seconds * 1000)
+  const cloud = parkView(game, owner.id, 10).smokeClouds[0]
+  assert.deepEqual(cloud, { itemId: tearGasItem, x: 150, y: 290, startedAt: 10, endsAt: 10 + smokeDurationMs, transparent: true })
+  assert.equal(parkView(game, owner.id, 11).smokeObscured, false)
+  assert.equal(parkView(game, victim.id, 11).smokeObscured, false)
+  assert.equal(parkView(game, survivor.id, 11).smokeObscured, true)
+  assert.equal(parkView(game, survivor.id, 11).smokeClouds[0].transparent, undefined)
+  assert.equal(parkView(game, remote.id, 11).smokeClouds.length, 0)
+  survivor.x += 86
+  advanceParkCombat(game, 2000)
+  survivor.x -= 86
+  advanceParkCombat(game, 2010)
+  advanceParkCombat(game, 3009)
+  assert.equal(victim.life, 'alive')
+  advanceParkCombat(game, 3010)
+  assert.equal(victim.life, 'dying')
+  assert.equal(owner.life, 'alive')
+  assert.equal(owner.kills, 1)
+  const score = owner.score
+  assert.equal(survivor.life, 'alive')
+  advanceParkCombat(game, 5010)
+  assert.equal(survivor.life, 'dying')
+  assert.equal(survivor.deaths, 1)
+  assert.equal(owner.kills, 1)
+  assert.equal(owner.score, score)
+  assert.deepEqual(parkView(game, survivor.id, 5010).victimCue, {
+    kind: 'killed', startedAt: 5010, killerName: owner.name, accidentalTearGas: true,
+  })
+  assert.match(useUtilityInPark(game, owner.id, tearGasItem, 7000), /recharging/)
+})
+
+test('Last Man Standing keeps accidental Tear Gas victims in contention during the three-second respawn', () => {
+  const { game, actors: [owner, assigned, other] } = match(['fist', null, tearGasItem, null], 'last_man_standing', 3)
+  equipParkItem(game, owner.id, tearGasItem)
+  useUtilityInPark(game, owner.id, tearGasItem, 0)
+  advanceParkCombat(game, 3000)
+  assert.equal(owner.life, 'alive')
+  assert.equal(assigned.life, 'dying')
+  assert.equal(assigned.respawnAt, null)
+  assert.equal(other.life, 'dying')
+  assert.equal(other.respawnAt, 6000)
+  assert.equal(game.targets.get(other.id), owner.id)
+  assert.equal(game.result, null)
+  assert.equal(parkView(game, other.id, 3000).victimCue.accidentalTearGas, true)
+  assert.deepEqual(parkView(game, owner.id, 3000).playerList[2], { name: other.name, eliminated: false, respawning: true })
+  advanceParkCombat(game, 5999)
+  assert.equal(other.life, 'respawning')
+  assert.equal(game.result, null)
+  advanceParkCombat(game, 6000)
+  assert.equal(other.life, 'alive')
+  assert.equal(assigned.life, 'dying')
+  assert.equal(game.targets.get(owner.id), other.id)
+  assert.equal(parkView(game, other.id, 6000).victimCue, undefined)
+  advanceParkCombat(game, 6300)
+  assert.equal(assigned.life, 'eliminated')
+})
+
+test('the last assigned Tear Gas target is permanently eliminated and the user wins', () => {
+  const { game, actors: [owner, assigned] } = match(['fist', null, tearGasItem, null], 'last_man_standing', 2)
+  equipParkItem(game, owner.id, tearGasItem)
+  useUtilityInPark(game, owner.id, tearGasItem, 0)
+  advanceParkCombat(game, 3000)
+  assert.equal(assigned.respawnAt, null)
+  assert.equal(owner.life, 'alive')
+  assert.deepEqual(game.result.winners.map(({ id }) => id), [owner.id])
+})
+
+test('Flashbang exposure is private, lasts five seconds, and scales with distance up to 300 pixels', () => {
+  const { game, actors: [owner, near, edge, outside] } = match(['fist', blowgunItem, flashbangItem, null])
+  near.x += 100
+  edge.x += 300
+  outside.x += 301
+  equipParkItem(game, owner.id, flashbangItem)
+  assert.equal(useUtilityInPark(game, owner.id, flashbangItem, 100), undefined)
+  assert.equal(owner.itemReadyAt[flashbangItem], 100 + inventory[flashbangItem].cooldown_in_seconds * 1000)
+  const view = actor => parkView(game, actor.id, 100)
+  assert.deepEqual(view(owner).flashbangs[0], { x: 150, y: 290, startedAt: 100, endsAt: 100 + flashbangSpriteMs })
+  assert.equal(view(owner).flashExposure, undefined)
+  assert.equal(flashbangBlindMs, 5000)
+  assert.equal(view(near).flashExposure[0].endsAt, 5100)
+  assert.ok(view(near).flashExposure[0].intensity > view(edge).flashExposure[0].intensity)
+  assert.ok(view(edge).flashExposure[0].intensity > 0)
+  assert.equal(view(outside).flashExposure, undefined)
+  assert.match(attackInPark(game, near.id, owner.id, 101), /flashbang/)
+  near.area = 1
+  assert.equal(parkView(game, near.id, 102).flashbangs.length, 0)
+  assert.equal(parkView(game, near.id, 102).flashExposure.length, 1)
+  near.area = 0
+  near.x = owner.x + 10
+  assert.match(attackInPark(game, near.id, owner.id, 5099), /flashbang/)
+  assert.deepEqual(parkView(game, near.id, 5100).flashExposure, [])
+  assert.equal(attackInPark(game, near.id, owner.id, 5100), undefined)
+})
+
+test('Butterfly Knife needs two normal hits and only teleports after its active skill is armed', () => {
+  const { game, actors: [owner, victim, farTarget] } = match([knifeItem, blowgunItem, null, null])
+  victim.x += 11
+  assert.equal(attackInPark(game, owner.id, victim.id, 0), undefined)
+  assert.equal(owner.pose, 'stab')
+  assert.equal(victim.life, 'alive')
+  const model = (actor, at) => parkView(game, owner.id, at).actors.find(({ id }) => id === actor.id)
+  assert.equal(model(owner, 0).knifeAttackAt, 0)
+  assert.equal(model(victim, 0).knifeHitAt, 0)
+  assert.equal(model(victim, knifeImpactMs).knifeHitAt, undefined)
+  advanceParkCombat(game, 500)
+  assert.equal(attackInPark(game, owner.id, victim.id, 500), undefined)
+  assert.equal(victim.life, 'dying')
+  assert.equal(owner.skillReadyAt[knifeItem], undefined)
+  advanceParkCombat(game, 3500)
+  game.targets.set(owner.id, farTarget.id)
+  farTarget.x = owner.x + 180
+  assert.match(attackInPark(game, owner.id, farTarget.id, 3500), /within 12 pixels/)
+  assert.equal(startParkItemSkill(game, owner.id, 3500), undefined)
+  stopParkItemSkill(game, owner.id, 3500 + skillHoldMs - 1)
+  assert.equal(parkView(game, owner.id, 4200).skillActivation, undefined)
+  assert.equal(startParkItemSkill(game, owner.id, 4300), undefined)
+  assert.equal(parkView(game, owner.id, 4300).skillActivation.readyAt, 4300 + skillHoldMs)
+  assert.equal(parkView(game, farTarget.id, 4300).skillActivation, undefined)
+  const armedAt = 4300 + skillHoldMs
+  stopParkItemSkill(game, owner.id, armedAt)
+  assert.equal(equipParkItem(game, owner.id, blowgunItem, armedAt), undefined)
+  assert.equal(equipParkItem(game, owner.id, knifeItem, armedAt), undefined)
+  farTarget.pose = 'walk'
+  assert.match(attackInPark(game, owner.id, farTarget.id, armedAt), /within 12 pixels/)
+  farTarget.pose = 'idle'
+  const origin = owner.x
+  assert.equal(attackInPark(game, owner.id, farTarget.id, armedAt), undefined)
+  assert.equal(owner.x, origin)
+  assert.equal(model(owner, armedAt).teleportBlinkAt, armedAt)
+  advanceParkCombat(game, armedAt + knifeTeleportBlinkMs - 1)
+  assert.equal(farTarget.life, 'alive')
+  const arrival = armedAt + knifeTeleportBlinkMs
+  advanceParkCombat(game, arrival)
+  assert.equal(farTarget.life, 'dying')
+  assert.equal(owner.x, farTarget.x - 8)
+  assert.equal(model(owner, arrival).teleportBlinkAt, arrival)
+  assert.equal(model(owner, arrival).knifeAttackAt, arrival)
+  assert.equal(model(farTarget, arrival).knifeHitAt, arrival)
+  assert.equal(parkView(game, owner.id, arrival).skillActivation, undefined)
+  assert.equal(owner.skillReadyAt[knifeItem], armedAt + inventory[knifeItem].active_skill.cooldown_in_seconds * 1000)
+  advanceParkCombat(game, armedAt + 500)
+  assert.match(startParkItemSkill(game, owner.id, armedAt + 500), /recharging/)
+})
+
+test('a teleport sequence dims and restores the model twice and respects reduced motion', () => {
+  const opacity = [0, 35, 70, 105, 140].map((now) => knifeBlinkOpacity(0, now, false))
+  assert.deepEqual(opacity, [0.18, 1, 0.18, 1, 1])
+  assert.deepEqual([0, 35, 70, 105, 140].map((now) => knifeBlinkOpacity(0, now, true)), [0.65, 0.65, 0.65, 0.65, 1])
+})
+
+test('Fist and Spiked Bat apply kill skills with catalog cooldowns and the equipped Bat slows movement', () => {
+  for (const item of ['fist', batItem]) {
+    const { game, actors: [owner, victim, observer, hunter] } = match([item, null, null, null])
+    victim.x += 10
+    assert.match(startParkItemSkill(game, owner.id, 0), /no active skill/)
+    assert.equal(attackInPark(game, owner.id, victim.id, 0), undefined)
+    assert.equal(owner.skillReadyAt[item], inventory[item].active_skill.cooldown_in_seconds * 1000)
+    assert.equal(owner.itemReadyAt[item], undefined)
+    advanceParkCombat(game, 500)
+    const x = owner.x
+    setParkInput(owner, { x: 1, y: 0, sprint: false }, 500)
+    stepPark(game, 100, 500)
+    const multiplier = item === 'fist' ? 1.05 : 0.97
+    assert.ok(Math.abs(owner.x - x - walkSpeed * multiplier / 10) < 0.0001)
+    if (item === batItem) {
+      assert.equal(parkView(game, owner.id, 500).actors.find(({ id }) => id === hunter.id).exposed, true)
+      assert.equal(parkView(game, observer.id, 500).actors.find(({ id }) => id === hunter.id).exposed, undefined)
+    }
+  }
+})
+
+test('ranged weapons start the catalog cooldown or the Extra Ammo override on use', () => {
+  for (const item of [blowgunItem, pistolItem, spearItem]) {
+    for (const extraAmmo of [false, true]) {
+      const { game, actors: [owner, victim] } = match([null, item, null, null], 'Hitman', 4, extraAmmo ? ['extra_ammo'] : [])
+      game.random = () => 0
+      victim.x += 100
+      assert.equal(attackInPark(game, owner.id, victim.id, 0), undefined)
+      assert.equal(owner.itemReadyAt[item], extraAmmo ? 3000 : inventory[item].cooldown_in_seconds * 1000)
+      const [{ hitAt }] = game.projectiles
+      advanceParkCombat(game, hitAt)
+      if (item === pistolItem) assert.equal(victim.life, 'dying')
+      if (item === spearItem) assert.equal(victim.spearSlowUntil, hitAt + 15_000)
+    }
+  }
+})

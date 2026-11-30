@@ -7,7 +7,7 @@
     "gomu_gomu": "Increase range of a melee item by 120%.",
     "athletic": "Increase speed of stamina regeneration by 50% and decrease stamina consumption by 30%.",
     "prey_instincts": "When just standing or sitting, show the killer with blinking black color on their character. The closer the killer is, the intensity of the blinking will be.",
-    "predator_instincts": "When just standing or sitting, show the assigned target with blinking red color on their characer. The closer the target is, the intensity of the blinking will be.",
+    "predator_instincts": "When just standing or sitting, show the assigned target with blinking red color on their character. The closer the target is, the intensity of the blinking will be.",
     "dodgeball_artist": "25% to dodge an attack from range or melee item.",
     "x_ray_vision": "When in an area with hiding areas, every 10 seconds in the area, a 25% chance to reveal the player in a hiding area if any.",
     "intimidation": "Players near the target after successfully killing it will have a heavy vignette and foggy effects to their POV for 3 seconds.",

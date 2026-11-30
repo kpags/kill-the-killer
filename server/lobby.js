@@ -5,8 +5,10 @@ import { capacity, compareMaps, normalizeInviteCode, normalizePlayerName, roomSt
 import { winnerDisplayMs } from '../shared/combat.js'
 import { createParkSession, interactInPark, lockFiringRangeInPark, parkView, playParkAction, setParkInput,
   shootBasketballInPark, stepPark, stopParkInput } from './parkSession.js'
-import { advanceParkCombat, attackInPark, equipParkItem, removeParkPlayer, spectateInPark } from './parkCombat.js'
-import { useSmokeInPark } from './parkSmoke.js'
+import { advanceParkCombat, attackInPark, equipParkItem, removeParkPlayer, spectateInPark, startParkItemSkill,
+  stopParkItemSkill } from './parkCombat.js'
+import { useSmokeInPark, useUtilityInPark } from './parkSmoke.js'
+import { normalizeInventorySlots } from '../shared/inventory.js'
 import { normalizePerkSlots } from '../shared/perks.js'
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
@@ -137,7 +139,7 @@ export function createLobbyServer({
     if (room.game) broadcastPark(room, now)
   }
 
-  function addHuman(socket, room, index, perks) {
+  function addHuman(socket, room, index, { perks, inventory }) {
     const number = room.slots.filter((player) => player && !player.isBot).length + 1
     const player = {
       id: randomUUID(),
@@ -146,6 +148,7 @@ export function createLobbyServer({
       ready: false,
       isBot: false,
       perks: normalizePerkSlots(perks),
+      inventory: normalizeInventorySlots(inventory),
       socket,
       room,
     }
@@ -176,6 +179,7 @@ export function createLobbyServer({
         const previousSocket = member.socket
         if (previousSocket) {
           stopParkInput(member.room.game?.players.get(member.id))
+          if (member.room.game) stopParkItemSkill(member.room.game, member.id, performance.now())
           previousSocket.player = null
           send(previousSocket, { type: 'room_closed', reason: 'This room session was opened in another tab.' })
           previousSocket.close()
@@ -197,7 +201,7 @@ export function createLobbyServer({
           selectedMapId: availableMapIds[0] ?? null,
           slots: Array(capacity).fill(null),
         }
-        const hostPlayer = addHuman(socket, room, 0, message.perks)
+        const hostPlayer = addHuman(socket, room, 0, message)
         room.hostId = hostPlayer.id
         rooms.set(code, room)
         return confirmMembership(hostPlayer)
@@ -210,7 +214,7 @@ export function createLobbyServer({
       if (room.game) return reject('The room has already started playing.')
       const index = room.slots.indexOf(null)
       if (index < 0) return reject('This room is full.')
-      return confirmMembership(addHuman(socket, room, index, message.perks))
+      return confirmMembership(addHuman(socket, room, index, message))
     }
 
     if (!player) return reject('You are not in a room.', 'SESSION_ENDED')
@@ -232,8 +236,11 @@ export function createLobbyServer({
       else if (type === 'firing_range_lock') interactionError = lockFiringRangeInPark(room.game, player.id, now, message.aimedAt)
       else if (type === 'play_action') interactionError = playParkAction(room.game, player.id, message.action, now)
       else if (type === 'attack') interactionError = attackInPark(room.game, player.id, message.actorId, now, message.itemId)
-      else if (type === 'equip_item') interactionError = equipParkItem(room.game, player.id, message.itemId)
+      else if (type === 'equip_item') interactionError = equipParkItem(room.game, player.id, message.itemId, now)
+      else if (type === 'begin_item_skill') interactionError = startParkItemSkill(room.game, player.id, now)
+      else if (type === 'end_item_skill') interactionError = stopParkItemSkill(room.game, player.id, now)
       else if (type === 'use_smoke') interactionError = useSmokeInPark(room.game, player.id, now)
+      else if (type === 'use_utility') interactionError = useUtilityInPark(room.game, player.id, message.itemId, now)
       else if (type === 'spectate_area') interactionError = spectateInPark(room.game, player.id, message.area)
       else return reject('This action is only available in the lobby.')
       if (interactionError) return reject(interactionError)
@@ -326,6 +333,7 @@ export function createLobbyServer({
       if (!player || player.socket !== socket) return
       player.socket = null
       stopParkInput(player.room.game?.players.get(player.id))
+      if (player.room.game) stopParkItemSkill(player.room.game, player.id, performance.now())
       broadcast(player.room)
       player.expiry = setTimeout(() => removePlayer(player), reconnectGraceMs)
       player.expiry.unref()

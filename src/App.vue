@@ -134,7 +134,7 @@ async function openRoom(type) {
   homeError.value = ''
   pending.value = true
   try {
-    await connection.command(type, { code, perks: equippedPerks.value })
+    await connection.command(type, { code, perks: equippedPerks.value, inventory: equippedInventory.value })
     joinFormOpen.value = false
     inviteCode.value = ''
   } catch (error) {

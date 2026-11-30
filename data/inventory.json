@@ -4,6 +4,7 @@
         "effect": "Short range attack.",
         "active_skill": {
             "effect": "Gain additional 5% walking and sprint speed bonus for 3 seconds after a successful assigned target kill.",
+            "type": "passive",
             "cooldown_in_seconds": 15
         },
         "downside": "Needs super close to a target to be used (except with gomu-gomu perk).",
@@ -19,9 +20,12 @@
         "effect": "Short range attack.",
         "active_skill": {
             "effect": "Teleports to and instantly kills the target as long as it is within 10-meter distance and standing/sitting.",
-            "cooldown_in_seconds": 45
+            "range_in_meters": 10,
+            "cooldown_in_seconds": 45,
+            "type": "active"
         },
         "downside": "Requires two attacks, consecutive or not, on a target to be killed.",
+        "hits_to_kill": 2,
         "max_distance": "12px",
         "type": {
             "main": "attack",
@@ -34,9 +38,11 @@
         "effect": "Short range attack.",
         "active_skill": {
             "effect": "Reveals nearby killer/s in an area after a successful assigned target kill.",
-            "cooldown_in_seconds": 20
+            "cooldown_in_seconds": 20,
+            "type": "passive"
         },
         "downside": "Slows down walking and sprint speed by 3% when equipped.",
+        "equipped_speed_multiplier": 0.97,
         "max_distance": "15px",
         "type": {
             "main": "attack",
@@ -91,7 +97,7 @@
     },
     "tear_gas": {
         "name": "Tear Gas",
-        "effect": "Creates a greenish smoke screen that obscures vision if within the smoke area. Kills any players that stays for 3 seconds.",
+        "effect": "Creates a greenish smoke screen that obscures vision if within the smoke area. Kills any players that stays for 3 seconds. The user is immune to this effect.",
         "cooldown_in_seconds": 50,
         "width": "170px",
         "height": "170px",
@@ -103,7 +109,8 @@
     },
     "flashbang": {
         "name": "Flashbang",
-        "effect": "Blinds all players for 3 seconds that are within 15 meters from the user. Flash intensity depends on the distance.",
+        "effect": "Blinds all players, except the user, for 5 seconds that are within 3 meters from the user. Flash intensity depends on the distance.",
+        "radius_in_meters": 3,
         "cooldown_in_seconds": 30,
         "width": "30px",
         "height": "30px",

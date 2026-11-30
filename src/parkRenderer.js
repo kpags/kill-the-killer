@@ -1,9 +1,11 @@
 import metadata from '../assets/gameplay/atlases.json'
 import { areas, designHeight, designWidth, gameplayFeedbackMs, hidingPose, standingHeight } from '../shared/park.js'
-import { blowgunTraceFadeMs, combatCueFadeMs, combatFeedbackDuration, combatPlaybackRate, deathOpacity, oneShotPoses,
+import { blowgunTraceFadeMs, combatCueFadeMs, combatFeedbackDuration, combatPlaybackRate, deathOpacity, knifeBlinkOpacity,
+  knifeImpactMs, oneShotPoses,
   npcPenaltyMs, penaltyFadeMs, poisonBlink, rockSize, targetKilledSlideMs } from '../shared/combat.js'
 import { frameAt, hoverOpacity, pickModel } from './parkPicking.js'
-import { smokeDurationMs, smokeFadeMs, smokeHeight, smokePlaybackRate, smokeViewTransitionMs, smokeWidth } from '../shared/smoke.js'
+import { flashbangItem, pistolItem, smokeItem, spearItem, tearGasItem } from '../shared/inventory.js'
+import { smokeDurationMs, smokeFadeMs, smokePlaybackRate, smokeViewTransitionMs, utilitySizes } from '../shared/smoke.js'
 
 const atlasUrls = import.meta.glob('../assets/gameplay/*.webp', { eager: true, import: 'default', query: '?url' })
 const atlasScale = standingHeight / 120
@@ -82,16 +84,16 @@ function paintFeedback(ctx, feedback, head, now, width) {
 
 function paintBlowgunTraces(ctx, traces, now, area) {
   const headHeight = blowgunHeadHeight * area.modelScale
-  for (const { from, to, startedAt, hitAt } of traces) {
+  for (const { from, to, startedAt, hitAt, itemId } of traces) {
     if (now < startedAt || now >= hitAt + blowgunTraceFadeMs) continue
     const phase = Math.min(1, (now - startedAt) / (hitAt - startedAt))
-    const tail = Math.max(0, phase - 0.38)
+    const tail = Math.max(0, phase - (itemId === spearItem ? 0.15 : 0.38))
     const muzzle = from.x + from.facing * Math.min(13 * area.modelScale, Math.abs(to.x - from.x) / 2)
     const dx = to.x - muzzle
     const dy = to.y - from.y
     ctx.save()
     ctx.globalAlpha = 1 - Math.max(0, now - hitAt) / blowgunTraceFadeMs
-    ctx.strokeStyle = '#ffdc88'
+    ctx.strokeStyle = itemId === spearItem ? '#b9753e' : itemId === pistolItem ? '#fff6d4' : '#ffdc88'
     ctx.lineWidth = 2 * area.modelScale
     ctx.lineCap = 'round'
     ctx.beginPath()
@@ -134,6 +136,15 @@ function paintFrame(ctx, atlas, index, x = 0, y = 0, drawWidth = atlas.width, dr
   ctx.drawImage(image, index % columns * width, Math.floor(index / columns) * height, width, height, x, y, drawWidth, drawHeight)
 }
 
+function frontHand({ points, head }) {
+  const arms = points.filter(([, y]) => y >= head.y + 37 && y <= head.y + 77)
+  const reach = arms.reduce((right, [x]) => Math.max(right, x), -Infinity)
+  const hand = arms.filter(([x]) => x >= reach - 9)
+  if (!hand.length) return { x: 12, y: -61 }
+  const [x, y] = hand.reduce(([sumX, sumY], [px, py]) => [sumX + px, sumY + py], [0, 0])
+  return { x: x / hand.length + 2, y: y / hand.length }
+}
+
 function paintRockThrows(ctx, atlas, throws, now, area) {
   const handHeight = standingHeight * area.modelScale * 0.67
   for (const { from, to, startedAt, hitAt } of throws) {
@@ -147,31 +158,32 @@ function paintRockThrows(ctx, atlas, throws, now, area) {
 }
 
 function paintSmokeClouds(ctx, art, clouds, now) {
-  const expansion = art['smoke-start']
-  const drift = art['smoke-hold']
-  const dissipation = art['smoke-end']
-  const holdAt = expansion.duration
   const fadeAt = smokeDurationMs - smokeFadeMs
-  for (const { x, y, startedAt, endsAt, transparent } of clouds) {
+  for (const { x, y, startedAt, endsAt, transparent, itemId = smokeItem } of clouds) {
     if (now >= endsAt) continue
+    const { width, height } = utilitySizes[itemId]
+    const expansion = art[`${itemId}-start`]
+    const drift = art[`${itemId}-hold`]
+    const dissipation = art[`${itemId}-end`]
+    const holdAt = expansion.duration
     const age = now - startedAt
     const atlas = age < holdAt ? expansion : age < fadeAt ? drift : dissipation
     const phaseAge = atlas === expansion ? age : atlas === drift ? (age - holdAt) * smokePlaybackRate
       : (age - fadeAt) * dissipation.duration / smokeFadeMs * smokePlaybackRate
     if (transparent) ctx.globalAlpha = 0.18
-    paintFrame(ctx, atlas, frameAt(atlas, phaseAge, atlas !== drift), x - smokeWidth / 2, y - smokeHeight, smokeWidth, smokeHeight)
+    paintFrame(ctx, atlas, frameAt(atlas, phaseAge, atlas !== drift), x - width / 2, y - height, width, height)
     if (transparent) ctx.globalAlpha = 1
   }
 }
 
-function paintSmokeHaze(ctx, art, age, width, height, opacity) {
+function paintSmokeHaze(ctx, art, itemId, age, width, height, opacity) {
   const fadeAge = age - (smokeDurationMs - smokeFadeMs)
   const fading = fadeAge >= 0
-  const atlas = fading ? art['smoke-end'] : art['smoke-hold']
+  const atlas = art[`${itemId}-${fading ? 'end' : 'hold'}`]
   const phaseAge = fading ? fadeAge * atlas.duration / smokeFadeMs : age * smokePlaybackRate
   ctx.resetTransform()
   ctx.globalAlpha = opacity
-  ctx.fillStyle = '#ababb3'
+  ctx.fillStyle = itemId === tearGasItem ? '#5d942f' : '#ababb3'
   ctx.fillRect(0, 0, width, height)
   ctx.globalAlpha = opacity * 0.46
   paintFrame(ctx, atlas, frameAt(atlas, phaseAge, fading), -width * 0.25, -height * 0.65, width * 1.5, height * 2.3)
@@ -321,6 +333,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
   let lastServerNow = 0
   let smokeOpacity = 0
   let smokeUntil = 0
+  let smokeItemId = smokeItem
   let lastSmokeFrameAt = null
   let hoveredId = null
   let hoverStartedAt = 0
@@ -429,7 +442,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
   }
 
   return function draw(state, time, playerId, {
-    showPrompt = false, pointer = null, pickAttack = false, gameplayNotice = null, attackRange = 0, meleeTargetId = null,
+    showPrompt = false, pointer = null, pickAttack = false, gameplayNotice = null, attackRange = 0, meleeTargetId = null, knifeTargetId,
   }) {
     const area = areas[state.area]
     const modelScale = atlasScale * area.modelScale
@@ -453,6 +466,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     lastSmokeFrameAt = Math.max(time, previousSmokeFrameAt)
     if (state.smokeObscured) {
       smokeUntil = state.smokeUntil
+      smokeItemId = state.smokeItem ?? smokeItem
       smokeOpacity = Math.min(1, smokeOpacity + smokeDelta)
     } else {
       smokeOpacity = Math.max(0, smokeOpacity - smokeDelta)
@@ -478,7 +492,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     if (smokeOpacity === 1) {
       visible.clear()
       hoveredId = null
-      paintSmokeHaze(ctx, art, smokeAge, width, height, smokeOpacity)
+      paintSmokeHaze(ctx, art, smokeItemId, smokeAge, width, height, smokeOpacity)
       return { faded: 0, head: null, hoveredId, attackId: null, serverNow, penaltyActive, penaltyStrength, smokeOpacity }
     }
     const actors = state.actors.filter((actor) => !actor.hidden && deathOpacity(actor, serverNow) > 0).map((actor) => {
@@ -514,7 +528,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         seatOffset,
         groundX: actor.x,
         groundY: actor.y,
-        opacity: deathOpacity(actor, serverNow),
+        opacity: deathOpacity(actor, serverNow) * knifeBlinkOpacity(actor.teleportBlinkAt, serverNow, reducedMotion.matches),
         x: canInterpolate ? previous.x + (actor.x - previous.x) * 0.42 : actor.x,
         y: canInterpolate ? previous.y + (actor.y - previous.y) * 0.42 : actor.y + seatOffset,
       }
@@ -538,8 +552,9 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       y: (pointer.y * height / canvas.clientHeight - offsetY) / scale,
     } : null
     const nextHovered = attackRange > 0 ? pickModel(actors, local, worldPointer, modelScale, alphaAt,
-      hoveredId ? { id: hoveredId, contains: withinPose } : null, attackRange) : null
-    const attackId = pickAttack && attackRange > 0 ? pickModel(actors, local, worldPointer, modelScale, alphaAt, null, attackRange) : null
+      hoveredId ? { id: hoveredId, contains: withinPose } : null, attackRange, knifeTargetId) : null
+    const attackId = pickAttack && attackRange > 0
+      ? pickModel(actors, local, worldPointer, modelScale, alphaAt, null, attackRange, knifeTargetId) : null
     if (hoveredId !== nextHovered) {
       hoveredId = nextHovered
       hoverStartedAt = time
@@ -616,7 +631,9 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         ctx.globalAlpha = actor.opacity * pulse * (0.45 + 0.5 * instinct.intensity)
         ctx.drawImage(instinctCtx.canvas, -80, -footRow)
       }
-      const blinking = poisonBlink(actor, serverNow, reducedMotion.matches)
+      const hitAge = serverNow - actor.knifeHitAt
+      const hitBlink = hitAge >= 0 && hitAge < knifeImpactMs && (reducedMotion.matches || Math.floor(hitAge / 100) % 2 === 0)
+      const blinking = hitBlink || poisonBlink(actor, serverNow, reducedMotion.matches)
       if (blinking || actor.id === hoveredId) {
         const tintColor = blinking ? '#ff203b' : '#910123'
         const key = `${actor.color}-${actor.pose}:${actor.frame}:${tintColor}`
@@ -631,9 +648,21 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
           tintCtx.fillRect(0, 0, 160, 136)
           tints.set(key, tint)
         }
-        ctx.globalAlpha = blinking ? 0.75 : hoverOpacity(time - hoverStartedAt, reducedMotion.matches)
+        ctx.globalAlpha = actor.opacity * (blinking ? 0.75 : hoverOpacity(time - hoverStartedAt, reducedMotion.matches))
         if (penaltyStrength) ctx.filter = penaltyFilter
         ctx.drawImage(tints.get(key), -80, -footRow)
+      }
+      const stabAge = serverNow - actor.knifeAttackAt
+      if (stabAge >= 0 && stabAge < knifeImpactMs) {
+        const shape = silhouette(actor.atlas, actor.frame)
+        const { x, y } = shape.hand ??= frontHand(shape)
+        const impact = art['knife-hand-impact']
+        const scale = 24 / Math.max(impact.width, impact.height)
+        const width = scale * impact.width
+        const height = scale * impact.height
+        ctx.globalAlpha = actor.opacity
+        paintFrame(ctx, impact, frameAt(impact, stabAge * impact.duration / knifeImpactMs, true),
+          x - width / 2, y - height / 2, width, height)
       }
       ctx.restore()
       const impactAge = serverNow - actor.poisonedAt
@@ -693,6 +722,12 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       ctx.restore()
     }
     if (state.smokeClouds?.length) paintSmokeClouds(ctx, art, state.smokeClouds, serverNow)
+    for (const { x, y, startedAt, endsAt } of state.flashbangs ?? []) {
+      if (serverNow >= endsAt) continue
+      const atlas = art['flashbang-used']
+      const { width, height } = utilitySizes[flashbangItem]
+      paintFrame(ctx, atlas, frameAt(atlas, serverNow - startedAt, true), x - width / 2, y - height, width, height)
+    }
 
     function screenHead(subject, subjectScale = modelScale) {
       const atlas = subject.atlas ?? art[`${subject.color}-idle`]
@@ -746,7 +781,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       ctx.restore()
     }
     ctx.filter = 'none'
-    if (smokeOpacity > 0) paintSmokeHaze(ctx, art, smokeAge, width, height, smokeOpacity)
+    if (smokeOpacity > 0) paintSmokeHaze(ctx, art, smokeItemId, smokeAge, width, height, smokeOpacity)
     return { faded, head, hoveredId, attackId, serverNow, feedbackTop, notTargetFeedbackAt, penaltyActive, penaltyStrength, smokeOpacity }
   }
 }

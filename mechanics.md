@@ -1,5 +1,18 @@
 # Kill the Killer mechanics
 
+## Map distance
+
+One meter is 100 map pixels. Combat uses the map coordinates under each model's feet, and screen size or zoom does not change the range.
+
+| Distance | Map pixels |
+| --- | ---: |
+| 1 cm | 1 |
+| 10 cm | 10 |
+| 0.5 m | 50 |
+| 1 m | 100 |
+| 3 m | 300 |
+| 10 m | 1,000 |
+
 ## Game modes
 
 ### Last Man Standing
@@ -64,7 +77,7 @@ A successful nonlethal punch or stun immediately deducts 10 Profile points from 
 ## Perks
 
 - Open **Perks & Inventory** from Home to equip up to two different perks. Select a slot, then select a perk from the carousel. Selecting the same perk again clears that slot. Moving a perk to the other slot leaves its previous slot empty. The browser saves your perks and applies them when you create or join a room.
-- The Inventory tab starts with Fist, Poisoned Blowgun, Smoke, and Rock. Moving an item to another compatible slot leaves its previous slot empty. The browser saves your inventory choices, including slots you clear.
+- The Inventory tab starts with Fist, Poisoned Blowgun, Smoke, and Rock. Moving an item to another compatible slot leaves its previous slot empty. The browser saves your inventory choices, including slots you clear, and applies them when you create or join a room.
 - The Gas Mask removes the smoke effect from other players' clouds. When Antidote prevents a lethal blowgun poison from killing a player, **Antidote Applied** floats above the survivor in lime green with a 2 px black outline. Only the survivor and the hunter who fired the shot can see it. When Helmet blocks a punch or Rock stun from the wearer's assigned target, the wearer plays the pre-stun animation and can keep moving. **Helmet Perk** floats above the wearer for them and the attacker. Extra Ammo can shorten the Poisoned Blowgun's next cooldown to 3 seconds.
 - Roller Skates increase walking and sprinting speed. Gomu Gomu extends Fist attacks to 44 map pixels. Athletic cuts sprint drain to 14 points per second, recovers 10 points every 2 seconds, and restores 45 points per second while seated.
 - While standing still or sitting, Prey Instincts marks visible assigned hunters in grey and Predator Instincts marks the visible assigned target in red. The tint grows stronger as distance closes. Only the wearer sees these tints.
@@ -94,10 +107,11 @@ A successful nonlethal punch or stun immediately deducts 10 Profile points from 
 | Movement | `Left Shift` | Sprint |
 | Interactions | `E` | Interact or hide |
 | Interactions | `F` | Toggle the Actions wheel |
-| Inventory | `1` | Equip Fist |
-| Inventory | `2` | Equip Poisoned Blowgun |
-| Inventory | `3` | Equip Smoke |
-| Inventory | `4` | Equip Rock |
+| Inventory | Hold `G` or hold **Attack** on mobile | Arm the equipped item's active skill |
+| Inventory | `1` | Equip the melee slot |
+| Inventory | `2` | Equip the ranged slot |
+| Inventory | `3` | Equip the first utility slot |
+| Inventory | `4` | Equip the second utility slot |
 | Mouse | Mouse movement | Move the pointer |
 | Mouse | Left click | Use the equipped item |
 | Mouse | Hold right click | Open the Inventory wheel and hover a section to see its effect. Release to equip the last hovered item. |
@@ -158,7 +172,7 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - Food stores play the stickman's `1_consume.gif` once over 1.35 seconds. Drinks stores play `drink.gif` once over 0.72 seconds. Players in the same area see the animation. The player eating or drinking sees a two-second floating confirmation and can move or act again when the clip ends.
 - Speaker interactions loop all three dance clips in order until the player stops. Fountain's center bench fades when a model overlaps its wavy guide outline.
 - Press **F** or tap **Actions** to open the six-slot wheel. **Phone**, **Talk**, **Dance**, and **Scream** each loop a randomly chosen clip until the player moves, interacts, chooses another action, or enters combat.
-- The bottom inventory bar shows **Fist**, **Poisoned Blowgun**, **Smoke**, and **Rock**, in that order. Hover or touch and hold a slot to see its item name and effect. A thick yellow outline marks the equipped item. Players start with **Fist** equipped.
+- The bottom inventory bar shows the saved melee, ranged, and two utility slots in that order. Hover or touch and hold a slot to see its item name and effect. A thick yellow outline marks the equipped item. Players start with their first filled slot equipped.
 - Hold the right mouse button during gameplay to open **Inventory**. Hover over an item to read its effect from `data/inventory.json`. Release to equip the most recently hovered item, even if the cursor has left its section. If no item was hovered, the current item stays equipped.
 - The bottom of the seated model's hips rests on the orange guide box's bottom edge, with the legs extending naturally below. The map's `seat_slots` value sets the combined capacity for players and NPCs. Each occupant takes the nearest available slot. A sitting interaction with no `seat_slots` value defaults to one slot.
 - Nearby interaction prompts show **Sit**, **Hide**, **Dance**, or **Inspect** above the local player's head, with **E** on keyboard layouts or **Interact** on touch layouts. While hidden, the exit prompt and countdown appear above the player's hiding position. The inspection panel displays the interaction's name and details.
@@ -207,9 +221,15 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - When poison expires, NPCs die and give the shooter the NPC penalty. The player's assigned target at the time of the shot also dies. Other players recover and see orange **Not the Target** text with a black outline float above their model. The shooter can see the message when the model is visible in their area.
 - An accepted Blowgun shot plays `used.mp3` in its area. The hit player hears `damage.mp3` on each poison flash and `death.mp3` if the poison kills them. `not_target.mp3` plays for the players who see the floating message. These clips use the SFX setting.
 - Equip **Smoke** and click to deploy a 200 × 200 map-pixel cloud with the bottom of its animation aligned to your feet at deployment. It lasts 10 seconds from use. The first clip plays once at 20 ms per frame, the second loops at double speed until seven seconds have elapsed, and the third starts at seven seconds and holds its final frame until the smoke clears. Other players' views fade into haze on entry and clear when they leave. Inside the cloud, their views gradually clear across its final three seconds. Re-entering uses the original cloud deadline. The player who deployed the cloud keeps their normal view.
+- Equip **Tear Gas** and use it to deploy a 170 × 170 map-pixel green cloud at your feet. It follows Smoke's 10-second animation sequence. The user can see through their own cloud and is immune to its damage. Other players die after three continuous seconds inside. Leaving resets exposure. Gas Mask preserves vision inside the cloud while the exposure timer runs. Only assigned-target kills count toward the user's kills and score. In Last Man Standing, an accidental victim respawns three seconds after death and keeps their place in the target cycle.
+- Equip **Flashbang** and use it to play a 30 × 30 map-pixel animation at your feet. It blinds other players in the same area within 3 m (300 map pixels) for five seconds. The flash fades as the effect wears off, and its starting brightness is stronger at closer distances.
 - Equip **Rock** and click a visible player or NPC within 100 map pixels. The thrower faces the target and plays `throw.gif` as a 30 × 30 map-pixel `rock_used.gif` travels to the target. On impact the target plays `stun.gif` and cannot move for three seconds.
 - Deploying **Smoke** or throwing **Rock** plays the item's `used.mp3` for everyone in the area. Rock also plays `hit.mp3` there when it hits a player or NPC. Smoke's `affected.mp3` loops only for players inside another player's smoke and stops when they leave or the cloud expires. These clips follow the **SFX** setting.
-- Using **Poisoned Blowgun**, **Smoke**, or **Rock** starts a cooldown of 60, 15, or 10 seconds respectively. Each inventory slot greys out and clears clockwise as its item recharges, including while another item is equipped. The Inventory wheel shows the remaining seconds below the item's name until it is ready.
+- Successful item use starts the cooldown in `data/inventory.json`. Poisoned Blowgun, Pistol, Throwing Spear, Smoke, Tear Gas, Flashbang, and Rock recharge in 45, 60, 45, 45, 50, 30, and 10 seconds, respectively. Extra Ammo can reduce a ranged weapon's cooldown to three seconds. Melee skill cooldowns start when the skill triggers. Each slot clears clockwise while its item or skill recharges, and the Inventory wheel shows the remaining time.
+- Hold **G** on desktop or the **Attack** button on mobile for 0.7 seconds to arm the equipped item's active skill. The green outline fills while you hold and stays green until the skill is used. Releasing early cancels the hold. Passive skills trigger automatically when their conditions are met.
+- Ordinary **Butterfly Knife** attacks need two landed hits from the same attacker to kill. Landed hits tint the victim red for half a second, and each stab plays a hand effect for half a second. With the skill armed, attack your assigned target to teleport and kill them on arrival if they were standing or sitting in the same area, within 10 m (1,000 map pixels). The attacker blinks twice before departure and twice on arrival. The teleport starts a 45-second cooldown.
+- **Fist** grants 5% faster walking and sprinting for three seconds after a kill on your assigned target, with a 15-second skill cooldown. **Spiked Bat** slows walking and sprinting by 3% while equipped. After an assigned-target kill, it reveals hunters in the same area for three seconds, with a 20-second skill cooldown.
+- **Pistol** kills assigned targets and NPCs on impact. **Throwing Spear** reduces movement speed by 80% for 15 seconds on impact.
 
 - On desktop, with **Fist** equipped, hover over a visible, living model within 20 map pixels of the player's ground position to pulse its color to `#910123`. The pulse continues as the model animates while the pointer stays within its pose silhouette. The distance does not change with screen size, camera zoom, or model scale. Reduced motion uses a steady tint. Click the opaque part of the frontmost model to attack.
 - In mobile landscape, equipping a melee item adds a knife button in the center of the action buttons. The closest attackable model within range gets a 2 px `#FF735C` outline. Tap the knife button to attack that model. Other items use taps on the playfield or a model.

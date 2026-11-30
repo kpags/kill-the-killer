@@ -2,7 +2,8 @@ import { randomInt } from 'node:crypto'
 import { areas, colors, constrain, gameplayFeedbackMs, nearbySpot, randomGroundPoint, sprintSpeed, walkSpeed } from '../shared/park.js'
 import { spawnParkNpcs, stepParkNpcs } from './parkNpcs.js'
 import { claimSeat } from './parkSeats.js'
-import { animationDuration, blowgunItem, combatFeedbackDuration, isLiving, killFlashMs, penaltyFadeMs, poisonSpeedFactor,
+import { animationDuration, combatFeedbackDuration, isLiving, isSurvivalContender, killFlashMs, knifeImpactMs, knifeTeleportBlinkMs,
+  movementItemFactor, penaltyFadeMs, poisonSpeedFactor,
   respawnFadeMs, rockItem, stunMs, victimCueEndsAt } from '../shared/combat.js'
 import { smokeFadeMs } from '../shared/smoke.js'
 import { adjustProfile, hideProfileRate, hideTransitionMs, profileBarSize } from '../shared/profile.js'
@@ -10,7 +11,8 @@ import { advanceParkCombat, attackInPark, equipParkItem, refreshParkTargets } fr
 import { botDecisionMs, chooseBotIntent, createBotMemory, observeParkBot, steerParkBot } from './parkBots.js'
 import { compareHitmanPlayers, hitmanStats, parkMatchMs } from './parkMatch.js'
 import { penaltySoundsFor } from './parkSounds.js'
-import { smokeObscuredUntil, useSmokeInPark } from './parkSmoke.js'
+import { isFlashBlinded, obscuringCloud, smokeObscuredUntil, useSmokeInPark } from './parkSmoke.js'
+import { blowgunItem, inventoryCategory, normalizeInventorySlots, tearGasItem } from '../shared/inventory.js'
 import { recordHidingExit } from './parkHiding.js'
 import { isBasketballSpot, simulateBasketballShot } from '../shared/basketball.js'
 import { isFiringRangeSpot, rangeAttempts, rangeCoordinate, rangePoints, rangeResultMs, rangeShotDelayMs } from '../shared/firingRange.js'
@@ -30,6 +32,7 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
   const roster = new Map(players.map((player) => {
     const [color] = palette.splice(randomInt(palette.length), 1)
     const [area] = spawnAreas.splice(Math.floor(random() * spawnAreas.length), 1)
+    const inventory = normalizeInventorySlots(player.inventory)
     return [player.id, {
       id: player.id,
       name: player.name,
@@ -42,8 +45,11 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
       pose: 'idle',
       mode: 'free',
       life: 'alive',
-      equippedItem: 'fist',
+      inventory,
+      equippedItem: inventory.find(Boolean) ?? null,
       itemReadyAt: {},
+      cooldownDurationMs: {},
+      skillReadyAt: {},
       combat: null,
       generation: 0,
       spotId: null,
@@ -76,6 +82,7 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
     soundEvents: new Map(),
     projectiles: [],
     smokeClouds: [],
+    flashbangs: [],
     basketballRecords: new Map(),
     firingRangeRecords: new Map(),
     initialPlayerCount: players.length, result: null, resultAt: null,
@@ -152,7 +159,7 @@ function updateActivityRecord(records, actor, score) {
 }
 
 function activityObscured(game, actor, now) {
-  return actor.poison?.endsAt > now || smokeObscuredUntil(actor, game.smokeClouds, now) > now
+  return actor.poison?.endsAt > now || isFlashBlinded(actor, now) || smokeObscuredUntil(actor, game.smokeClouds, now) > now
 }
 
 function awardBasketballShot(game, actor, now) {
@@ -338,7 +345,7 @@ function stepParkBots(game, elapsedMs, now, respawned) {
     if (now >= memory.nextDecisionAt || changedArea || memory.attack?.at <= now) {
       const observation = observeParkBot(game, actor, now, {
         heartbeat: heartbeatInterval(game, actor),
-        smokeObscured: smokeObscuredUntil(actor, game.smokeClouds, now) > now,
+        smokeObscured: isFlashBlinded(actor, now) || smokeObscuredUntil(actor, game.smokeClouds, now) > now,
         penaltyNotices: penaltyNoticesFor(game, actor, now),
       })
       memory.intent = chooseBotIntent(observation, memory, now, game.random)
@@ -347,7 +354,7 @@ function stepParkBots(game, elapsedMs, now, respawned) {
       if (intent.kind === 'interact') interactInPark(game, actor.id, now)
       if (intent.kind === 'action') playParkAction(game, actor.id, intent.action, now)
       if (intent.kind === 'attack' || intent.kind === 'smoke') {
-        if (actor.equippedItem === intent.item || !equipParkItem(game, actor.id, intent.item)) {
+        if (actor.equippedItem === intent.item || !equipParkItem(game, actor.id, intent.item, now)) {
           if (intent.kind === 'attack') attackInPark(game, actor.id, intent.id, now, intent.item)
           else useSmokeInPark(game, actor.id, now)
         }
@@ -363,8 +370,9 @@ function stepParkBots(game, elapsedMs, now, respawned) {
 }
 
 export function stepPark(game, elapsedMs, now) {
-  if (game.smokeClouds.length) game.smokeClouds = game.smokeClouds.filter(({ endsAt }) => endsAt > now)
   const respawned = advanceParkCombat(game, now)
+  if (game.smokeClouds.length) game.smokeClouds = game.smokeClouds.filter(({ endsAt }) => endsAt > now)
+  if (game.flashbangs.length) game.flashbangs = game.flashbangs.filter(({ endsAt }) => endsAt > now)
   stepParkBots(game, elapsedMs, now, respawned)
   for (const actor of game.players.values()) {
     if (!isLiving(actor) || game.result || respawned.has(actor.id)) continue
@@ -397,6 +405,7 @@ export function stepPark(game, elapsedMs, now) {
     if (moving) {
       spentMs = sprinting ? Math.min(elapsedMs, actor.stamina / sprintDrain) : 0
       const speedFactor = (actor.poison ? poisonSpeedFactor : 1) * (hasPerk(actor, 'roller_skates') ? 1.5 : 1)
+        * movementItemFactor(actor, now)
       const distance = speedFactor * (sprintSpeed * spentMs + walkSpeed * (elapsedMs - spentMs)) / 1000
       const magnitude = Math.hypot(input.x, input.y)
       if (input.x) actor.facing = Math.sign(input.x)
@@ -482,7 +491,9 @@ export function parkView(game, playerId, now) {
   const hitman = game.modeId === 'Hitman'
   const spectating = actor.life === 'eliminated' && game.modeId === 'last_man_standing'
   const area = spectating ? actor.spectatorArea ?? actor.area : actor.area
-  const smokeUntil = smokeObscuredUntil(actor, game.smokeClouds, now)
+  const cloud = obscuringCloud(actor, game.smokeClouds, now)
+  const smokeUntil = cloud?.endsAt ?? 0
+  const flashExposure = isLiving(actor) ? actor.flashExposure?.filter(({ endsAt }) => endsAt > now) : undefined
   const gasMask = isLiving(actor) && hasPerk(actor, 'gas_mask')
   const smokeObscured = smokeUntil > now
   const smokeOpaque = smokeUntil - now > smokeFadeMs
@@ -499,8 +510,9 @@ export function parkView(game, playerId, now) {
         || other.life === 'dying' || other.combat || other.pose === 'sprint'))
   const projectiles = game.projectiles.filter((shot) => shot.area === area && (!shot.covert || shot.attackerId === playerId))
   const clouds = game.smokeClouds.filter((cloud) => cloud.area === area && cloud.endsAt > now)
-  const instincts = instinctCues(game, actor, target, actors, smokeObscured)
-  const xrayReveal = !game.result && !smokeObscured ? xrayView(game, actor, now) : undefined
+  const visionObscured = smokeObscured || Boolean(flashExposure?.length)
+  const instincts = instinctCues(game, actor, target, actors, visionObscured)
+  const xrayReveal = !game.result && !visionObscured ? xrayView(game, actor, now) : undefined
   const active = {
     gas_mask: clouds.some(({ ownerId }) => ownerId !== actor.id),
     roller_skates: actor.pose === 'walk' || actor.pose === 'sprint',
@@ -528,16 +540,25 @@ export function parkView(game, playerId, now) {
       .filter((other) => other !== actor && isLiving(other) && other.assassinRevealUntil > now)
       .map(({ id, name, area }) => ({ id, name, area })),
     equippedItem: actor.equippedItem,
+    inventory: actor.inventory,
     smokeObscured,
     smokeOpaque,
     smokeUntil,
-    smokeClouds: clouds.map(({ x, y, startedAt, endsAt, ownerId }) => ({
-      x, y, startedAt, endsAt, ...(gasMask && ownerId !== actor.id && { transparent: true }),
+    smokeItem: cloud?.itemId,
+    smokeClouds: clouds.map(({ x, y, startedAt, endsAt, ownerId, itemId }) => ({
+      x, y, startedAt, endsAt, ...(itemId === tearGasItem && { itemId }),
+      ...((ownerId === actor.id ? itemId === tearGasItem : gasMask) && { transparent: true }),
     })),
+    flashExposure,
+    flashbangs: game.flashbangs.filter((flash) => flash.area === area && flash.endsAt > now)
+      .map(({ x, y, startedAt, endsAt }) => ({ x, y, startedAt, endsAt })),
     itemReadyAt: { ...actor.itemReadyAt },
+    cooldownDurationMs: { ...actor.cooldownDurationMs },
+    skillReadyAt: { ...actor.skillReadyAt },
+    skillActivation: actor.skillActivation ?? undefined,
     blowgunCooldownMs: actor.blowgunCooldownMs,
-    blowgunTraces: projectiles.filter(({ itemId }) => itemId === blowgunItem)
-      .map(({ from, to, startedAt, hitAt }) => ({ from, to, startedAt, hitAt })),
+    blowgunTraces: projectiles.filter(({ itemId }) => inventoryCategory(itemId) === 'range')
+      .map(({ itemId, from, to, startedAt, hitAt }) => ({ from, to, startedAt, hitAt, ...(itemId !== blowgunItem && { itemId }) })),
     rockThrows: projectiles.filter(({ itemId }) => itemId === rockItem)
       .map(({ from, to, startedAt, hitAt }) => ({ from, to, startedAt, hitAt })),
     penaltyUntil,
@@ -560,7 +581,8 @@ export function parkView(game, playerId, now) {
     score: hitman ? actor.score : undefined,
     playerList: hitman
       ? [...game.players.values()].sort(compareHitmanPlayers).map((player) => ({ name: player.name, ...hitmanStats(player) }))
-      : [...game.players.values()].map((player) => ({ name: player.name, eliminated: !isLiving(player) })),
+      : [...game.players.values()].map((player) => ({ name: player.name, eliminated: !isSurvivalContender(player),
+        ...(!isLiving(player) && player.respawnAt != null && { respawning: true }) })),
     victimCue: actor.victimCue && now < victimCueEndsAt(actor.victimCue) ? actor.victimCue : undefined,
     consumption: consumption && isLiving(actor) && !game.result && now - consumption.startedAt < gameplayFeedbackMs
       ? consumption : undefined,
@@ -569,6 +591,7 @@ export function parkView(game, playerId, now) {
         && now - startedAt < combatFeedbackDuration(kind) && (!actorId || actors.some((other) => other.id === actorId)))
       .map(({ area, ...feedback }) => feedback) : undefined,
     target: target ? { name: target.name, color: target.color } : null,
+    targetId: target?.id,
     targetReadyAt: actor.targetReadyAt,
     basketball: actor.mode === 'basketball' && !game.result ? {
       score: actor.basketball.score,
@@ -584,7 +607,7 @@ export function parkView(game, playerId, now) {
     hidingMs: Math.ceil(Math.max(0, actor.hideUntil - now)),
     hidingCooldownMs: Math.max(0, Math.ceil(actor.hideReadyAt - now)),
     actors: actors.map(({ id, color, area: actorArea, x, y, facing, pose, mode, animationOffset, actionStartedAt,
-      life, combat, vanishesAt, generation, poison, rockStunnedUntil, helmetReaction,
+      life, combat, vanishesAt, generation, poison, rockStunnedUntil, helmetReaction, knifeAttackAt, knifeHitAt, teleportBlinkAt,
       penaltyUntil: modelPenaltyUntil, assassinRevealUntil }) => ({
       id, color, area: actorArea, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10,
       facing, pose, hidden: mode === 'hide', animationOffset, life: life ?? 'alive',
@@ -592,9 +615,13 @@ export function parkView(game, playerId, now) {
       actionStartedAt: actionStartedAt ?? undefined,
       oneShot: mode === 'panic' && actionStartedAt != null ? true : undefined,
       ...(modelPenaltyUntil > now ? { penaltyGlowUntil: modelPenaltyUntil } : {}),
-      ...(id !== playerId && assassinRevealUntil > now && isLiving({ life }) ? { exposed: true } : {}),
+      ...(id !== playerId && isLiving({ life }) && (assassinRevealUntil > now
+        || (actor.batRevealUntil > now && game.targets.get(id) === playerId)) ? { exposed: true } : {}),
       ...(poison ? { poisonedAt: poison.hitAt, poisonedUntil: poison.endsAt, poisonImpact: poison.impact } : {}),
       ...(helmetReaction?.endsAt > now && isLiving({ life }) ? { helmetReaction } : {}),
+      ...(now - knifeAttackAt < knifeImpactMs && { knifeAttackAt }),
+      ...(now - knifeHitAt < knifeImpactMs && { knifeHitAt }),
+      ...(now - teleportBlinkAt < knifeTeleportBlinkMs && { teleportBlinkAt }),
       ...(rockStunnedUntil > now && (!life || life === 'alive') ? {
         pose: 'stun', groundPose: pose, combat: { startedAt: rockStunnedUntil - stunMs, endsAt: rockStunnedUntil }, oneShot: undefined,
       } : {}),

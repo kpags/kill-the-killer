@@ -60,7 +60,7 @@ function itemDetails(id) {
   const cooldown = item.cooldown_in_seconds ?? item.active_skill?.cooldown_in_seconds
   return [
     ['Effect', item.effect],
-    ['Active skill', item.active_skill?.effect],
+    [item.active_skill?.type === 'passive' ? 'Passive skill' : 'Active skill', item.active_skill?.effect],
     ['Cooldown', cooldown == null ? null : `${cooldown} ${cooldown === 1 ? 'second' : 'seconds'}`],
     ['Downside', item.downside],
   ].filter(([, value]) => value)
