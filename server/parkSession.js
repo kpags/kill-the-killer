@@ -8,11 +8,11 @@ import { animationDuration, combatFeedbackDuration, isLiving, isSurvivalContende
 import { smokeFadeMs } from '../shared/smoke.js'
 import { adjustProfile, hideProfileRate, hideTransitionMs, profileBarSize } from '../shared/profile.js'
 import { advanceParkCombat, attackInPark, equipParkItem, refreshParkTargets } from './parkCombat.js'
-import { botDecisionMs, chooseBotIntent, createBotMemory, observeParkBot, steerParkBot } from './parkBots.js'
+import { botDecisionMs, chooseBotIntent, createBotMemory, observeParkBot, randomBotLoadout, steerParkBot } from './parkBots.js'
 import { compareHitmanPlayers, hitmanStats, parkMatchMs } from './parkMatch.js'
 import { penaltySoundsFor } from './parkSounds.js'
-import { isFlashBlinded, isTearGasAffected, obscuringCloud, smokeObscuredUntil, useSmokeInPark } from './parkSmoke.js'
-import { blowgunItem, normalizeInventorySlots, pistolItem, spearItem, tearGasItem } from '../shared/inventory.js'
+import { isFlashBlinded, isTearGasAffected, obscuringCloud, smokeObscuredUntil, useUtilityInPark } from './parkSmoke.js'
+import { blowgunItem, inventory as itemCatalog, normalizeInventorySlots, pistolItem, spearItem, tearGasItem } from '../shared/inventory.js'
 import { recordHidingExit } from './parkHiding.js'
 import { isBasketballSpot, simulateBasketballShot } from '../shared/basketball.js'
 import { isFiringRangeSpot, rangeAttempts, rangeCoordinate, rangePoints, rangeResultMs, rangeShotDelayMs } from '../shared/firingRange.js'
@@ -22,6 +22,7 @@ import { checkXray, finishGluttonyServing, resetXray, xrayView } from './parkPer
 const staminaLimit = 100
 const profileRange = 36
 const hideLimit = 10_000
+const openingSkillCooldownMs = 5000
 const stopped = { x: 0, y: 0, sprint: false, until: 0 }
 const parkActions = ['phone', 'talk', 'dance', 'scream']
 const actionVariants = ['one', 'two', 'three']
@@ -32,15 +33,20 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
   const roster = new Map(players.map((player) => {
     const [color] = palette.splice(randomInt(palette.length), 1)
     const [area] = spawnAreas.splice(Math.floor(random() * spawnAreas.length), 1)
-    const inventory = normalizeInventorySlots(player.inventory)
+    const position = randomGroundPoint(areas[area], random)
+    const { inventory, perks } = player.isBot ? randomBotLoadout(random) : {
+      inventory: normalizeInventorySlots(player.inventory),
+      perks: normalizePerkSlots(player.perks),
+    }
+    const skillItems = inventory.filter((item) => itemCatalog[item]?.active_skill)
     return [player.id, {
       id: player.id,
       name: player.name,
       color,
       isBot: player.isBot,
-      perks: normalizePerkSlots(player.perks),
+      perks,
       area,
-      ...randomGroundPoint(areas[area], random),
+      ...position,
       facing: 1,
       pose: 'idle',
       mode: 'free',
@@ -49,7 +55,8 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
       equippedItem: inventory.find(Boolean) ?? null,
       itemReadyAt: {},
       cooldownDurationMs: {},
-      skillReadyAt: {},
+      skillCooldownDurationMs: Object.fromEntries(skillItems.map((item) => [item, openingSkillCooldownMs])),
+      skillReadyAt: Object.fromEntries(skillItems.map((item) => [item, startedAt + openingSkillCooldownMs])),
       combat: null,
       generation: 0,
       spotId: null,
@@ -353,10 +360,10 @@ function stepParkBots(game, elapsedMs, now, respawned) {
       const intent = memory.intent
       if (intent.kind === 'interact') interactInPark(game, actor.id, now)
       if (intent.kind === 'action') playParkAction(game, actor.id, intent.action, now)
-      if (intent.kind === 'attack' || intent.kind === 'smoke') {
+      if (intent.kind === 'attack' || intent.kind === 'deploy') {
         if (actor.equippedItem === intent.item || !equipParkItem(game, actor.id, intent.item, now)) {
           if (intent.kind === 'attack') attackInPark(game, actor.id, intent.id, now, intent.item)
-          else useSmokeInPark(game, actor.id, now)
+          else useUtilityInPark(game, actor.id, intent.item, now)
         }
       }
     }
@@ -556,6 +563,7 @@ export function parkView(game, playerId, now) {
       .map(({ x, y, startedAt, endsAt }) => ({ x, y, startedAt, endsAt })),
     itemReadyAt: { ...actor.itemReadyAt },
     cooldownDurationMs: { ...actor.cooldownDurationMs },
+    skillCooldownDurationMs: { ...actor.skillCooldownDurationMs },
     skillReadyAt: { ...actor.skillReadyAt },
     skillActivation: actor.skillActivation ?? undefined,
     blowgunCooldownMs: actor.blowgunCooldownMs,

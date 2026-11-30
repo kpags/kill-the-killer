@@ -5,6 +5,8 @@ import { createBotMemory, chooseBotIntent, observeParkBot } from '../server/park
 import { advanceParkCombat, attackInPark } from '../server/parkCombat.js'
 import { areas, constrain } from '../shared/park.js'
 import { blowgunItem, itemCooldownMs, rockItem } from '../shared/combat.js'
+import { flashbangItem, inventoryCategory, inventorySlotTypes, matchInventoryIds, pistolItem, spearItem, tearGasItem } from '../shared/inventory.js'
+import { perkDescriptions } from '../shared/perks.js'
 import { smokeCooldownMs, smokeItem } from '../shared/smoke.js'
 
 const fixedRandom = () => 0
@@ -20,10 +22,30 @@ function match(modeId = 'last_man_standing', extraPlayers = []) {
   game.targetOrder = [...game.players.keys()]
   const bot = game.players.get('bot')
   const target = game.players.get('target')
-  Object.assign(bot, { area: 0, x: 200, y: 295, color: 'red' })
+  Object.assign(bot, { area: 0, x: 200, y: 295, color: 'red', inventory: [...matchInventoryIds], perks: [] })
   Object.assign(target, { area: 0, x: 215, y: 295, color: 'blue' })
   return { game, bot, target }
 }
+
+test('match start randomizes bots with two distinct perks and one item for each loadout slot', () => {
+  const human = { id: 'human', inventory: ['fist', null, null, null], perks: ['gomu_gomu', null] }
+  const bot = { ...human, id: 'bot', isBot: true }
+  const low = createParkSession([human, bot], () => 0)
+  const high = createParkSession([human, bot], () => 0.99)
+  for (const game of [low, high]) {
+    const [player, opponent] = game.players.values()
+    assert.deepEqual(player.inventory, human.inventory)
+    assert.deepEqual(player.perks, human.perks)
+    assert.deepEqual(opponent.inventory.map(inventoryCategory), inventorySlotTypes)
+    assert.equal(new Set(opponent.inventory).size, 4)
+    assert.equal(opponent.equippedItem, opponent.inventory[0])
+    assert.equal(opponent.skillReadyAt[opponent.equippedItem], 5000)
+    assert.equal(new Set(opponent.perks).size, 2)
+    assert.ok(opponent.perks.every((perk) => Object.hasOwn(perkDescriptions, perk)))
+  }
+  assert.notDeepEqual(low.players.get('bot').inventory, high.players.get('bot').inventory)
+  assert.notDeepEqual(low.players.get('bot').perks, high.players.get('bot').perks)
+})
 
 function runTicks(game, first, last, onTick = () => {}) {
   for (let now = first; now <= last; now += 50) {
@@ -219,12 +241,13 @@ test('bots can misread a nearby NPC or seated non-target and use the normal mele
   }
 })
 
-test('bots can select the blowgun or Rock in range and use the shared cooldowns and hit rules', () => {
-  for (const item of [blowgunItem, rockItem]) {
+test('bots can select their ranged weapon or Rock and use the shared cooldowns and hit rules', () => {
+  for (const item of [blowgunItem, pistolItem, spearItem, rockItem]) {
     const { game, bot, target } = match('Hitman')
     bot.botMemory = createBotMemory(0, fixedRandom)
     game.random = () => 0.95
-    bot.itemReadyAt[item === blowgunItem ? rockItem : blowgunItem] = 90_000
+    if (item !== rockItem) bot.inventory[1] = item
+    bot.itemReadyAt[item === rockItem ? blowgunItem : rockItem] = 90_000
     Object.assign(target, { x: 280, pose: 'punch' })
     runTicks(game, 50, 650)
     assert.equal(game.projectiles.length, 0)
@@ -235,7 +258,9 @@ test('bots can select the blowgun or Rock in range and use the shared cooldowns 
     assert.equal(bot.itemReadyAt[item], 700 + itemCooldownMs[item])
     advanceParkCombat(game, shot.hitAt)
     if (item === blowgunItem) assert.equal(target.poison.attackerId, bot.id)
-    else assert.equal(target.pose, 'stun')
+    if (item === pistolItem) assert.equal(target.life, 'dying')
+    if (item === spearItem) assert.equal(target.spearImpact.startedAt, shot.hitAt)
+    if (item === rockItem) assert.equal(target.pose, 'stun')
   }
 })
 
@@ -250,5 +275,20 @@ test('bots can deploy Smoke when threatened and respect the penalty lockout', ()
     runTicks(game, 50, 50)
     assert.equal(game.smokeClouds.length, penalized ? 0 : 1)
     assert.equal(bot.itemReadyAt[smokeItem], penalized ? undefined : 50 + smokeCooldownMs)
+  }
+})
+
+test('bots can deploy other utilities in their randomized loadout', () => {
+  for (const item of [tearGasItem, flashbangItem]) {
+    const { game, bot, target } = match('last_man_standing', [{ id: 'hunter', name: 'Hunter' }])
+    bot.inventory[2] = item
+    bot.botMemory = createBotMemory(0, fixedRandom)
+    game.random = () => 0.95
+    target.area = 1
+    Object.assign(game.players.get('hunter'), { area: 0, x: 220, y: 295, color: 'green' })
+    runTicks(game, 50, 50)
+    assert.equal(bot.itemReadyAt[item], 50 + itemCooldownMs[item])
+    if (item === tearGasItem) assert.equal(game.smokeClouds[0].itemId, item)
+    else assert.equal(game.flashbangs.length, 1)
   }
 })

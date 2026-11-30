@@ -235,7 +235,9 @@ export function createLobbyServer({
       else if (type === 'basketball_shot') interactionError = shootBasketballInPark(room.game, player.id, message.launch, now)
       else if (type === 'firing_range_lock') interactionError = lockFiringRangeInPark(room.game, player.id, now, message.aimedAt)
       else if (type === 'play_action') interactionError = playParkAction(room.game, player.id, message.action, now)
-      else if (type === 'attack') interactionError = attackInPark(room.game, player.id, message.actorId, now, message.itemId)
+      else if (type === 'attack') {
+        interactionError = attackInPark(room.game, player.id, message.actorId, now, message.itemId, message.useSkill)
+      }
       else if (type === 'equip_item') interactionError = equipParkItem(room.game, player.id, message.itemId, now)
       else if (type === 'begin_item_skill') interactionError = startParkItemSkill(room.game, player.id, now)
       else if (type === 'end_item_skill') interactionError = stopParkItemSkill(room.game, player.id, now)

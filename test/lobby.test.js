@@ -16,8 +16,8 @@ function createGameWithPlayersInMain(players, random, modeId, startedAt) {
   return game
 }
 
-function createBotEncounter(players, random, modeId, startedAt) {
-  const game = createParkSession(players, random, modeId, startedAt)
+function createBotEncounter(players, _random, modeId, startedAt) {
+  const game = createParkSession(players, () => 0, modeId, startedAt)
   game.npcs.clear()
   game.walkers.length = 0
   const [host, ...others] = game.players.values()

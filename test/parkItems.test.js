@@ -25,6 +25,34 @@ function match(inventory, mode = 'Hitman', count = 4, perks = []) {
   return { game, actors }
 }
 
+test('match start gives equipped active and passive skills a five-second cooldown', () => {
+  const startedAt = 30_000
+  const readyAt = startedAt + 5000
+  for (const item of ['fist', knifeItem, batItem]) {
+    const game = createParkSession([
+      { id: 'owner', inventory: [item, blowgunItem, smokeItem, rockItem] },
+      { id: 'target' },
+    ], () => 0.5, 'Hitman', startedAt)
+    const [owner, target] = game.players.values()
+    Object.assign(target, { area: owner.area, x: owner.x, y: owner.y })
+    const state = parkView(game, owner.id, startedAt)
+    assert.deepEqual(state.skillReadyAt, { [item]: readyAt })
+    assert.deepEqual(state.cooldownDurationMs, {})
+    assert.deepEqual(state.skillCooldownDurationMs, { [item]: 5000 })
+    assert.deepEqual(state.itemReadyAt, {})
+    if (item === knifeItem) {
+      assert.match(startParkItemSkill(game, owner.id, readyAt - 1), /recharging/)
+      assert.equal(startParkItemSkill(game, owner.id, readyAt), undefined)
+    } else {
+      assert.equal(attackInPark(game, owner.id, target.id, readyAt - 1), undefined)
+      assert.equal(target.life, 'dying')
+      assert.equal(owner.fistSpeedUntil, undefined)
+      assert.equal(owner.batRevealUntil, undefined)
+      assert.equal(owner.skillReadyAt[item], readyAt)
+    }
+  }
+})
+
 test('map distances and utility art use the catalog scale and dimensions', () => {
   assert.deepEqual([0.01, 0.1, 0.5, 1].map(metersToMapPixels), [1, 10, 50, 100])
   assert.equal(flashbangRadius, 300)
@@ -169,18 +197,18 @@ test('Butterfly Knife needs two normal hits and only teleports after its active 
   advanceParkCombat(game, 500)
   assert.equal(attackInPark(game, owner.id, victim.id, 500), undefined)
   assert.equal(victim.life, 'dying')
-  assert.equal(owner.skillReadyAt[knifeItem], undefined)
+  assert.equal(owner.skillReadyAt[knifeItem], 5000)
   advanceParkCombat(game, 3500)
   game.targets.set(owner.id, farTarget.id)
   farTarget.x = owner.x + 180
   assert.match(attackInPark(game, owner.id, farTarget.id, 3500), /within 12 pixels/)
-  assert.equal(startParkItemSkill(game, owner.id, 3500), undefined)
-  stopParkItemSkill(game, owner.id, 3500 + skillHoldMs - 1)
-  assert.equal(parkView(game, owner.id, 4200).skillActivation, undefined)
-  assert.equal(startParkItemSkill(game, owner.id, 4300), undefined)
-  assert.equal(parkView(game, owner.id, 4300).skillActivation.readyAt, 4300 + skillHoldMs)
-  assert.equal(parkView(game, farTarget.id, 4300).skillActivation, undefined)
-  const armedAt = 4300 + skillHoldMs
+  assert.equal(startParkItemSkill(game, owner.id, 5000), undefined)
+  stopParkItemSkill(game, owner.id, 5000 + skillHoldMs - 1)
+  assert.equal(parkView(game, owner.id, 5700).skillActivation, undefined)
+  assert.equal(startParkItemSkill(game, owner.id, 5800), undefined)
+  assert.equal(parkView(game, owner.id, 5800).skillActivation.readyAt, 5800 + skillHoldMs)
+  assert.equal(parkView(game, farTarget.id, 5800).skillActivation, undefined)
+  const armedAt = 5800 + skillHoldMs
   stopParkItemSkill(game, owner.id, armedAt)
   assert.equal(equipParkItem(game, owner.id, blowgunItem, armedAt), undefined)
   assert.equal(equipParkItem(game, owner.id, knifeItem, armedAt), undefined)
@@ -205,8 +233,39 @@ test('Butterfly Knife needs two normal hits and only teleports after its active 
   assert.equal(model(farTarget, arrival).knifeHitAt, arrival)
   assert.equal(parkView(game, owner.id, arrival).skillActivation, undefined)
   assert.equal(owner.skillReadyAt[knifeItem], armedAt + inventory[knifeItem].active_skill.cooldown_in_seconds * 1000)
+  assert.equal(owner.skillCooldownDurationMs[knifeItem], inventory[knifeItem].active_skill.cooldown_in_seconds * 1000)
   advanceParkCombat(game, armedAt + 500)
   assert.match(startParkItemSkill(game, owner.id, armedAt + 500), /recharging/)
+})
+
+test('aimed knife skills can hit NPCs and unassigned players while the cooldown leaves normal stabs available', () => {
+  for (const isNpc of [true, false]) {
+    const { game, actors: [owner, assigned, other] } = match([knifeItem, null, null, null])
+    const victim = isNpc ? { ...other, id: 'npc' } : other
+    if (isNpc) game.npcs.set(victim.id, victim)
+    const armedAt = 5000 + skillHoldMs
+    assert.equal(startParkItemSkill(game, owner.id, 5000), undefined)
+    victim.x = owner.x + 120
+    assert.match(attackInPark(game, owner.id, victim.id, armedAt - 1, knifeItem, true), /armed Butterfly Knife/)
+    victim.pose = 'walk'
+    assert.match(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, true), /standing or seated/)
+    victim.pose = 'idle'
+    assert.equal(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, true), undefined)
+    advanceParkCombat(game, armedAt + knifeTeleportBlinkMs)
+    assert.equal(victim.life, 'dying')
+    assert.equal(owner.kills, 0)
+    assert.equal(owner.penalties, Number(isNpc))
+    if (!isNpc) {
+      assert.equal(victim.victimCue.killerName, owner.name)
+      const nextAttack = owner.combat.endsAt
+      advanceParkCombat(game, nextAttack)
+      assigned.x = owner.x + 11
+      assert.match(startParkItemSkill(game, owner.id, nextAttack), /recharging/)
+      assert.equal(attackInPark(game, owner.id, assigned.id, nextAttack, knifeItem, false), undefined)
+      assert.equal(assigned.knifeHits.get(owner.id), 1)
+      assert.equal(owner.skillReadyAt[knifeItem], armedAt + inventory[knifeItem].active_skill.cooldown_in_seconds * 1000)
+    }
+  }
 })
 
 test('a teleport sequence dims and restores the model twice and respects reduced motion', () => {
@@ -220,32 +279,35 @@ test('Fist and Spiked Bat apply kill skills with catalog cooldowns and the equip
   for (const item of ['fist', batItem]) {
     const { game, actors: [owner, victim, observer, hunter] } = match([item, null, null, null])
     victim.x += 10
-    assert.match(startParkItemSkill(game, owner.id, 0), /no active skill/)
-    assert.equal(attackInPark(game, owner.id, victim.id, 0), undefined)
-    assert.equal(owner.skillReadyAt[item], inventory[item].active_skill.cooldown_in_seconds * 1000)
+    const attackAt = 5000
+    const moveAt = attackAt + 700
+    assert.match(startParkItemSkill(game, owner.id, attackAt), /no active skill/)
+    assert.equal(attackInPark(game, owner.id, victim.id, attackAt), undefined)
+    assert.equal(owner.skillReadyAt[item], attackAt + inventory[item].active_skill.cooldown_in_seconds * 1000)
+    assert.equal(owner.skillCooldownDurationMs[item], inventory[item].active_skill.cooldown_in_seconds * 1000)
     assert.equal(owner.itemReadyAt[item], undefined)
-    advanceParkCombat(game, 700)
+    advanceParkCombat(game, moveAt)
     const x = owner.x
-    setParkInput(owner, { x: 1, y: 0, sprint: false }, 700)
-    stepPark(game, 100, 700)
+    setParkInput(owner, { x: 1, y: 0, sprint: false }, moveAt)
+    stepPark(game, 100, moveAt)
     const multiplier = item === 'fist' ? 1.05 : 0.97
     assert.ok(Math.abs(owner.x - x - walkSpeed * multiplier / 10) < 0.0001)
     if (item === batItem) {
       assert.deepEqual(game.soundEvents.get(owner.area).map(({ kind }) => kind), ['spiked-bat-used', 'kill'])
       const mark = (viewer, subject, now) => parkView(game, viewer.id, now).actors.find(({ id }) => id === subject.id)?.hunterMarkedUntil
-      assert.equal(mark(owner, hunter, 4999), 5000)
-      assert.equal(mark(owner, hunter, 5000), undefined)
-      assert.equal(mark(observer, hunter, 700), undefined)
-      assert.equal(mark(owner, observer, 700), undefined)
-      assert.equal(mark(hunter, hunter, 700), undefined)
+      assert.equal(mark(owner, hunter, 9999), 10000)
+      assert.equal(mark(owner, hunter, 10000), undefined)
+      assert.equal(mark(observer, hunter, moveAt), undefined)
+      assert.equal(mark(owner, observer, moveAt), undefined)
+      assert.equal(mark(hunter, hunter, moveAt), undefined)
       hunter.area = 1
-      assert.equal(mark(owner, hunter, 700), undefined)
+      assert.equal(mark(owner, hunter, moveAt), undefined)
       hunter.area = 0
       hunter.mode = 'hide'
-      assert.equal(mark(owner, hunter, 700), undefined)
+      assert.equal(mark(owner, hunter, moveAt), undefined)
       const sprintX = owner.x
-      setParkInput(owner, { x: 1, y: 0, sprint: true }, 800)
-      stepPark(game, 100, 800)
+      setParkInput(owner, { x: 1, y: 0, sprint: true }, moveAt + 100)
+      stepPark(game, 100, moveAt + 100)
       assert.ok(Math.abs(owner.x - sprintX - sprintSpeed * multiplier / 10) < 0.0001)
     }
   }

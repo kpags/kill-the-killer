@@ -1,14 +1,17 @@
 import { areas, constrain, groundRange, nearbySpot, sprintSpeed, walkSpeed } from '../shared/park.js'
-import { attackRange, blowgunItem, equippedAttackRange, inAttackRange, isLiving, poisonSpeedFactor, rockItem } from '../shared/combat.js'
-import { smokeItem } from '../shared/smoke.js'
+import { equippedAttackRange, inAttackRange, isLiving, poisonSpeedFactor } from '../shared/combat.js'
+import { deployedUtilityIds, inventory, inventoryCategory, inventorySlotTypes, rockItem } from '../shared/inventory.js'
+import { normalizePerkSlots, perkDescriptions } from '../shared/perks.js'
 import { claimSeat } from './parkSeats.js'
 import { smokeObscuredUntil } from './parkSmoke.js'
 
 export const botDecisionMs = 250
 const sightRange = 220
 const leadLifetime = 3000
-const offensivePoses = new Set(['kill', 'punch', 'blowgun', 'throw'])
+const offensivePoses = new Set(['kill', 'stab', 'bat-swing', 'punch', 'blowgun', 'pistol', 'throw'])
 const idle = { kind: 'idle' }
+const perkIds = Object.keys(perkDescriptions)
+const itemIds = Object.keys(inventory)
 
 const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y)
 
@@ -21,6 +24,18 @@ const travelDepth = areas.map((area) => {
   const ranges = samples.map((x) => groundRange(area, x))
   return (Math.max(...ranges.map(([top]) => top)) + Math.min(...ranges.map(([, bottom]) => bottom))) / 2
 })
+
+export function randomBotLoadout(random) {
+  const draw = (choices) => choices.splice(Math.floor(random() * choices.length), 1)[0]
+  const availablePerks = [...perkIds]
+  const availableItems = Object.fromEntries([...new Set(inventorySlotTypes)].map((category) => [
+    category, itemIds.filter((item) => inventoryCategory(item) === category),
+  ]))
+  return {
+    perks: normalizePerkSlots().map(() => draw(availablePerks)),
+    inventory: inventorySlotTypes.map((category) => draw(availableItems[category])),
+  }
+}
 
 export function createBotMemory(now, random) {
   return {
@@ -71,7 +86,9 @@ export function observeParkBot(game, actor, now, { heartbeat, smokeObscured, pen
     here, models, spots, heartbeat, smokeObscured, penaltyNotices,
     modeId: game.modeId,
     target: target ? { color: target.color, name: target.name } : null,
-    readyItems: [blowgunItem, rockItem, smokeItem].filter((item) => !(actor.itemReadyAt[item] > now)),
+    readyItems: actor.inventory.filter((item) => item && !(actor.itemReadyAt[item] > now)),
+    meleeItem: actor.inventory[0],
+    meleeRange: equippedAttackRange(actor.inventory[0], actor.area, actor.perks),
     penalized: actor.penaltyUntil > now,
     crowdReacting: Boolean(game.npcPanics.get(here.area)?.hasWitnesses),
     nearbySpotId: nearbySpot(actor)?.id,
@@ -181,7 +198,7 @@ function rest(observation, memory, now) {
   return seat ? { kind: 'interact' } : { kind: 'action', action: talker && distance(here, talker) <= 22 ? 'talk' : 'phone' }
 }
 
-function attackIsClear(here, target, models, range = attackRange) {
+function attackIsClear(here, target, models, range) {
   if (!inAttackRange(here, target, range)) return false
   // A partial overlap can still leave a visible part of the target to click.
   return !models.some((other) => other.id !== target.id && other.y >= target.y
@@ -204,12 +221,12 @@ function continueAttack(memory, now) {
 
 function mistakenTarget(observation, memory, certain, now, random) {
   if (now < memory.nextMistakeAt) return
-  const { here, models, target } = observation
+  const { here, models, target, meleeRange } = observation
   // A same-color figure or someone seated nearby can be mistaken for the quarry.
   const candidates = models.filter((model) => model.id !== certain?.id
     && (model.color === target.color || model.pose === 'sit')
     && (memory.lastAttempt?.id !== model.id || memory.lastAttempt.until <= now)
-    && attackIsClear(here, model, models))
+    && attackIsClear(here, model, models, meleeRange))
   if (!candidates.length) return
   memory.nextMistakeAt = now + 7000
   if (random() >= 0.86) return candidates[Math.floor(random() * candidates.length)]
@@ -218,21 +235,21 @@ function mistakenTarget(observation, memory, certain, now, random) {
 function rangedItem(observation, memory, target, now, random) {
   if (now < memory.nextRangedAt) return
   const { here, models, readyItems } = observation
-  const options = [blowgunItem, rockItem].filter((item) =>
-    readyItems.includes(item) && attackIsClear(here, target, models, equippedAttackRange(item, here.area)))
+  const options = readyItems.filter((item) => (inventoryCategory(item) === 'range' || item === rockItem)
+    && attackIsClear(here, target, models, equippedAttackRange(item, here.area)))
   if (!options.length) return
   memory.nextRangedAt = now + 4500
   if (random() >= 0.7) return options[Math.floor(random() * options.length)]
 }
 
 function pursue(observation, memory, target, now, random) {
-  const { here, models, stamina } = observation
+  const { here, models, stamina, meleeItem, meleeRange } = observation
   memory.lastSeen = { x: target.x, y: target.y, area: here.area, until: now + leadLifetime }
-  if (attackIsClear(here, target, models)) {
+  if (attackIsClear(here, target, models, meleeRange)) {
     memory.blockedAt = undefined
-    return beginAttack(memory, target, 'fist', now, random)
+    return beginAttack(memory, target, meleeItem, now, random)
   }
-  if (inAttackRange(here, target)) {
+  if (inAttackRange(here, target, meleeRange)) {
     memory.blockedAt ??= now
     if (now - memory.blockedAt >= 1750) {
       memory.lastAttempt = { id: target.id, until: now + 3500 }
@@ -245,7 +262,7 @@ function pursue(observation, memory, target, now, random) {
   const item = rangedItem(observation, memory, target, now, random)
   if (item) return beginAttack(memory, target, item, now, random)
   const point = constrain(areas[here.area], target.x, target.y)
-  const sprintRoom = distance(here, point) > attackRange + 8
+  const sprintRoom = distance(here, point) > meleeRange + 8
   if (sprintRoom && stamina > 45 && now >= memory.nextSprintAt) {
     memory.sprintUntil = now + 650
     memory.nextSprintAt = now + 4000
@@ -254,23 +271,23 @@ function pursue(observation, memory, target, now, random) {
 }
 
 export function chooseBotIntent(observation, memory, now, random) {
-  const { here, target, models, penalized, smokeObscured, heartbeat, crowdReacting } = observation
+  const { here, target, models, penalized, smokeObscured, heartbeat, crowdReacting, meleeItem, meleeRange, readyItems } = observation
   memory.visited[here.area] = now
   const { certain, possible, count } = trackCandidates(observation, memory, now)
   const canHunt = target && !penalized && !smokeObscured
   const pending = memory.attack
   if (canHunt && pending && (pending.mistaken || certain?.id === pending.id)) {
     const model = models.find(({ id }) => id === pending.id)
-    const ready = pending.item === 'fist' || observation.readyItems.includes(pending.item)
-    if (model && ready && attackIsClear(here, model, models, equippedAttackRange(pending.item, here.area))) {
+    const range = pending.item === meleeItem ? meleeRange : equippedAttackRange(pending.item, here.area)
+    if (model && readyItems.includes(pending.item) && attackIsClear(here, model, models, range)) {
       return continueAttack(memory, now)
     }
   }
   memory.attack = null
   if (canHunt) {
     const mistake = mistakenTarget(observation, memory, certain, now, random)
-    if (mistake) return beginAttack(memory, mistake, 'fist', now, random, true)
-    if (certain && inAttackRange(here, certain)) return pursue(observation, memory, certain, now, random)
+    if (mistake) return beginAttack(memory, mistake, meleeItem, now, random, true)
+    if (certain && inAttackRange(here, certain, meleeRange)) return pursue(observation, memory, certain, now, random)
   }
 
   const threatened = heartbeat <= 700 && (!count || models.some((model) =>
@@ -282,9 +299,9 @@ export function chooseBotIntent(observation, memory, now, random) {
     memory.escapeUntil = now + 1800
     memory.nextEscapeAt = now + 6500
     memory.restUntil = 0
-    if (threatened && !penalized && !smokeObscured && observation.mode !== 'hide'
-      && observation.readyItems.includes(smokeItem) && random() >= 0.75) {
-      return { kind: 'smoke', item: smokeItem }
+    const utilities = readyItems.filter((item) => deployedUtilityIds.includes(item))
+    if (threatened && !penalized && !smokeObscured && observation.mode !== 'hide' && utilities.length && random() >= 0.75) {
+      return { kind: 'deploy', item: utilities[Math.floor(random() * utilities.length)] }
     }
   }
   if (now < memory.escapeUntil) return evade(observation, memory, now)

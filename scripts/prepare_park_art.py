@@ -53,6 +53,19 @@ def fill_cutouts(alpha):
     return ImageChops.lighter(alpha, holes)
 
 
+def bat_swing_frame(frame):
+    """Keep the model and bat while cutting away the source's dark glow."""
+    frame = frame.convert("RGBA")
+    frame.thumbnail((300, 320), Image.Resampling.LANCZOS)
+    red, green, blue, alpha = frame.split()
+    brightness = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+    ink = brightness.point(lambda value: 255 if value >= 105 else 0)
+    ink = fill_cutouts(ink.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MinFilter(5)))
+    matte = ink.filter(ImageFilter.GaussianBlur(0.6)).point(lambda value: 0 if value < 18 else value)
+    frame.putalpha(ImageChops.darker(matte, alpha))
+    return frame
+
+
 def actor_frame(frame, preserve_details=False, consumable=False):
     """Isolate the saturated body and keep a dark outline around it."""
     frame = frame.convert("RGBA")
@@ -146,14 +159,17 @@ def pistol_flash(frames):
 def actor_atlas(color, pose, sources, body_height):
     frames = []
     durations = []
-    preserve_details = pose.startswith("phone-") or pose in {"blowgun", "pistol", "stab", "bat-swing"}
+    preserve_details = pose.startswith("phone-") or pose in {"blowgun", "pistol", "stab"}
     consumable = pose in {"consume", "drink"}
     for source in sources:
         with Image.open(ASSETS / "stickmen" / color / source) as image:
             for frame in ImageSequence.Iterator(image):
                 duration = frame.info.get("duration", 100)
                 durations.append(max(1 if pose in {"kill", "stab"} else 40, duration))
-                frames.append(actor_frame(frame, preserve_details=preserve_details, consumable=consumable))
+                if pose == "bat-swing":
+                    frames.append(bat_swing_frame(frame))
+                else:
+                    frames.append(actor_frame(frame, preserve_details=preserve_details, consumable=consumable))
     bounds = [frame.getchannel("A").getbbox() for frame in frames]
     original_bounds = bounds
     flash = pistol_flash(frames) if pose == "pistol" else None
