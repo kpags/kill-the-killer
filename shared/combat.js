@@ -1,15 +1,15 @@
 import atlases from '../assets/gameplay/atlases.json' with { type: 'json' }
+import { blowgunItem, rockItem } from './inventory.js'
 import { areas, constrain } from './park.js'
 import { smokeCooldownMs, smokeItem } from './smoke.js'
 
+export { blowgunItem, rockItem }
 export const attackRange = 20
-export const blowgunItem = 'poison_blowgun'
 export const blowgunRange = (areaIndex) => (areas[areaIndex]?.width ?? 0) * 0.85
 export const blowgunCooldownMs = 60_000
 export const blowgunWindupMs = 250
 export const blowgunFlightMs = 120
 export const blowgunTraceFadeMs = 100
-export const rockItem = 'Rock'
 export const rockCooldownMs = 10_000
 export const itemCooldownMs = {
   [blowgunItem]: blowgunCooldownMs,

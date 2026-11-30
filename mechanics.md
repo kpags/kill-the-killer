@@ -63,14 +63,15 @@ A successful nonlethal punch or stun immediately deducts 10 Profile points from 
 
 ## Perks
 
-- Open **Perks & Inventory** from Home to equip up to two different perks. Select a slot, then select a perk from the carousel. Selecting the same perk again clears that slot. Selecting a perk in the other slot swaps the slots. The loadout is saved in the browser and applied when creating or joining a room. The Inventory tab is disabled.
+- Open **Perks & Inventory** from Home to equip up to two different perks. Select a slot, then select a perk from the carousel. Selecting the same perk again clears that slot. Moving a perk to the other slot leaves its previous slot empty. The browser saves your perks and applies them when you create or join a room.
+- The Inventory tab starts with Fist, Poisoned Blowgun, Smoke, and Rock. Moving an item to another compatible slot leaves its previous slot empty. The browser saves your inventory choices, including slots you clear.
 - The Gas Mask removes the smoke effect from other players' clouds. When Antidote prevents a lethal blowgun poison from killing a player, **Antidote Applied** floats above the survivor in lime green with a 2 px black outline. Only the survivor and the hunter who fired the shot can see it. When Helmet blocks a punch or Rock stun from the wearer's assigned target, the wearer plays the pre-stun animation and can keep moving. **Helmet Perk** floats above the wearer for them and the attacker. Extra Ammo can shorten the Poisoned Blowgun's next cooldown to 3 seconds.
 - Roller Skates increase walking and sprinting speed. Gomu Gomu extends Fist attacks to 44 map pixels. Athletic cuts sprint drain to 14 points per second, recovers 10 points every 2 seconds, and restores 45 points per second while seated.
 - While standing still or sitting, Prey Instincts marks visible assigned hunters in grey and Predator Instincts marks the visible assigned target in red. The tint grows stronger as distance closes. Only the wearer sees these tints.
 - Dodgeball Artist gives a 25% chance to dodge a Fist, Poisoned Blowgun, or Rock attack at impact. **Dodged 😆** floats above the wearer for them and the attacker. X-Ray Vision checks every 10 seconds spent in an area with hiding spots. If anyone is hiding there, it has a 25% chance to privately reveal one of them for up to five seconds.
 - Intimidation adds a scratched, dark vignette and a centered **Intimidated** message for three seconds to other living players within 100 map pixels of an assigned-target kill. Gluttony grants ten seconds of immunity to new NPC penalties after five completed servings in a row. A broad red glow pulses around the screen during rage and stays steady with reduced motion enabled. Combat, item use, and other activities reset the serving streak. Walking between stalls lets the streak continue.
 - Assassin rolls a 30% chance on entry to a hiding spot. A successful roll allows the Poisoned Blowgun to fire without leaving hiding. If the player fires from hiding, the location feed shows their current area to everyone for five seconds after they exit. An NPC killed by that shot adds no NPC penalty.
-- Equipped perk icons appear beside the desktop inventory and above the mobile inventory. A thick yellow outline shows when the perk takes effect.
+- The two perk slots appear beside the inventory on desktop and between Pause and the assigned target on mobile. Empty slots show a faint white question mark. Equipped perks show their icons with a thick yellow outline when the perk takes effect.
 
 ## Stamina
 

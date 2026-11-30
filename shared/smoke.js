@@ -1,6 +1,6 @@
-import inventory from '../data/inventory.json' with { type: 'json' }
+import { inventory } from './inventory.js'
 
-export const smokeItem = 'smoke'
+export { smokeItem } from './inventory.js'
 export const smokeCooldownMs = 15_000
 export const smokeDurationMs = 10_000
 export const smokeFadeMs = 3000

@@ -20,8 +20,9 @@ import './parkActivity.css'
 import { createParkRenderer, loadParkArt } from './parkRenderer.js'
 import { nearestModel } from './parkPicking.js'
 import { perkIcon, perkName } from './perkArt.js'
-import { perkDescriptions } from '../shared/perks.js'
-import inventory from '../data/inventory.json'
+import { normalizePerkSlots, perkDescriptions } from '../shared/perks.js'
+import { inventory, matchInventoryIds } from '../shared/inventory.js'
+import { inventoryIcon } from './inventoryArt.js'
 import { smokeItem } from '../shared/smoke.js'
 
 const audioSettings = defineModel('audioSettings', { type: Object, required: true })
@@ -44,7 +45,7 @@ const directions = [
   { key: 'KeyD', label: 'Move right' },
 ]
 const actionSlots = ['Phone', 'Talk', 'Dance', 'Scream', null, null]
-const inventorySlots = Object.entries(inventory)
+const inventorySlots = matchInventoryIds.map((id) => [id, inventory[id]])
 const inventoryHotkeys = new Map(inventorySlots.map(([item], index) => [`Digit${index + 1}`, item]))
 const controlGroups = [
   { title: 'Movement', bindings: [
@@ -77,9 +78,8 @@ const hitmanColumns = [
   { key: 'deaths', label: 'Deaths' },
   { key: 'penalties', label: 'Penalties' },
 ]
-const inventoryImages = import.meta.glob('../assets/images/inventory/**/*.png', { eager: true, import: 'default', query: '?url' })
 const equippedItem = computed(() => props.state?.equippedItem ?? 'fist')
-const equippedPerks = computed(() => props.state?.perks?.filter(Boolean) ?? [])
+const equippedPerks = computed(() => normalizePerkSlots(props.state?.perks))
 const slotTooltip = ref(null)
 let slotHoldTimer
 let slotTouch
@@ -945,7 +945,7 @@ defineExpose({ readState })
             <circle cx="12" cy="12" r="3" />
           </svg>
         </button>
-        <div v-show="mobileLandscape && equippedPerks.length" id="park-hud-perks"></div>
+        <div v-show="mobileLandscape" id="park-hud-perks"></div>
         <section class="park-target" aria-label="Target">
           <div class="park-target-text">
             <span v-if="target">Kill</span>
@@ -1077,7 +1077,7 @@ defineExpose({ readState })
               @pointerdown="startSlotHold($event, item.name, item.effect)" @pointermove="moveSlotHold"
               @pointerup="tapInventorySlot($event, key)" @pointercancel="endSlotHold" @lostpointercapture="endSlotHold"
               @click="$event.pointerType !== 'touch' && equipItem(key)">
-              <img :src="inventoryImages[`../${item.display_image}`]" alt="" draggable="false" />
+              <img :src="inventoryIcon(key)" alt="" draggable="false" />
               <span v-if="cooldownSweeps[key] < 360" class="park-inventory-cooldown"
                 :style="{ '--cooldown-sweep': `${cooldownSweeps[key]}deg` }" role="img" aria-label="Recharging"></span>
             </button>
@@ -1088,15 +1088,18 @@ defineExpose({ readState })
           @pointerup="isTouchReleaseInButton($event) && cycleInventory(1)"
           @click="$event.pointerType !== 'touch' && cycleInventory(1)"></button>
         <Teleport defer to="#park-hud-perks" :disabled="!mobileLandscape">
-          <ul v-if="equippedPerks.length" class="park-perk-bar" aria-label="Equipped perks">
-            <li v-for="perk in equippedPerks" :key="perk" class="park-perk-slot"
-              :class="{ 'park-perk-active': state.activePerks?.includes(perk) }" tabindex="0" :aria-description="perkDescriptions[perk]"
-              @pointerenter="hoverSlot($event, perkName(perk), perkDescriptions[perk])"
+          <ul class="park-perk-bar" aria-label="Perk slots">
+            <li v-for="(perk, index) in equippedPerks" :key="index" class="park-perk-slot"
+              :class="{ 'park-perk-active': perk && state?.activePerks?.includes(perk) }"
+              :tabindex="perk ? 0 : undefined" :aria-label="perk ? undefined : 'Empty perk slot'"
+              :aria-description="perk ? perkDescriptions[perk] : undefined"
+              @pointerenter="perk && hoverSlot($event, perkName(perk), perkDescriptions[perk])"
               @pointerleave="$event.pointerType === 'mouse' && clearSlotTooltip()"
-              @focus="focusSlot($event, perkName(perk), perkDescriptions[perk])" @blur="clearSlotTooltip"
-              @pointerdown="startSlotHold($event, perkName(perk), perkDescriptions[perk])" @pointermove="moveSlotHold"
+              @focus="perk && focusSlot($event, perkName(perk), perkDescriptions[perk])" @blur="clearSlotTooltip"
+              @pointerdown="perk && startSlotHold($event, perkName(perk), perkDescriptions[perk])" @pointermove="moveSlotHold"
               @pointerup="endSlotHold" @pointercancel="endSlotHold" @lostpointercapture="endSlotHold" @contextmenu.prevent>
-              <img v-if="perkIcon(perk)" :src="perkIcon(perk)" :alt="perkName(perk)" draggable="false" />
+              <span v-if="!perk" class="park-perk-placeholder" aria-hidden="true">?</span>
+              <img v-else-if="perkIcon(perk)" :src="perkIcon(perk)" :alt="perkName(perk)" draggable="false" />
               <span v-else>{{ perkName(perk) }}</span>
             </li>
           </ul>
@@ -1556,6 +1559,14 @@ defineExpose({ readState })
   overflow-wrap: anywhere;
   touch-action: none;
   pointer-events: auto;
+}
+
+.park-perk-placeholder {
+  color: #fff;
+  opacity: 0.35;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1;
 }
 
 .park-slot-tooltip {

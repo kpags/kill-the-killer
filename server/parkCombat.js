@@ -11,7 +11,7 @@ import { smokeObscuredUntil } from './parkSmoke.js'
 import { recordHidingExit } from './parkHiding.js'
 import { flashPerk, intimidateNearby, resetXray } from './parkPerks.js'
 import { hasPerk } from '../shared/perks.js'
-import inventory from '../data/inventory.json' with { type: 'json' }
+import { inventory, matchInventoryIds } from '../shared/inventory.js'
 
 const stopped = { x: 0, y: 0, sprint: false, until: 0 }
 const pick = (values, random) => values[Math.floor(random() * values.length)] ?? null
@@ -287,7 +287,7 @@ export function equipParkItem(game, playerId, itemId) {
   if (!isLiving(actor) || actor.combat || ['consume', 'basketball', 'firing-range'].includes(actor.mode) || game.result) {
     return 'You cannot equip an item right now.'
   }
-  if (typeof itemId !== 'string' || !Object.hasOwn(inventory, itemId)) return 'That item is unavailable.'
+  if (!matchInventoryIds.includes(itemId)) return 'That item is unavailable.'
   actor.equippedItem = itemId
 }
 

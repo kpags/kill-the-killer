@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { normalizeInviteCode } from '../shared/lobbyRules.js'
+import { normalizeInventorySlots } from '../shared/inventory.js'
 import { normalizePerkSlots } from '../shared/perks.js'
 import RoomLobby from './RoomLobby.vue'
 import ParkGame from './ParkGame.vue'
@@ -12,6 +13,7 @@ import { useGameAudio } from './menuAudio.js'
 const actions = ['Play', 'Perks & Inventory', 'Join Room', 'Settings']
 const audioStorageKey = 'kill-the-killer-audio-settings'
 const perkStorageKey = 'kill-the-killer-perks'
+const inventoryStorageKey = 'kill-the-killer-inventory'
 const defaultAudioLevel = 20
 const lobby = ref(null)
 const game = ref(null)
@@ -27,6 +29,7 @@ const homeSettingsButton = ref(null)
 const homePerksOpen = ref(false)
 const homePerksButton = ref(null)
 const equippedPerks = ref(loadPerks())
+const equippedInventory = ref(loadInventory())
 const audioSettings = ref(loadAudioSettings())
 const mobileQuery = window.matchMedia('(hover: none) and (any-pointer: coarse)')
 const portraitQuery = window.matchMedia('(orientation: portrait)')
@@ -87,8 +90,17 @@ function loadPerks() {
   catch { return normalizePerkSlots() }
 }
 
+function loadInventory() {
+  try { return normalizeInventorySlots(JSON.parse(window.localStorage.getItem(inventoryStorageKey))) }
+  catch { return normalizeInventorySlots() }
+}
+
 watch(equippedPerks, (perks) => {
   try { window.localStorage.setItem(perkStorageKey, JSON.stringify(perks)) } catch {}
+}, { flush: 'sync' })
+
+watch(equippedInventory, (items) => {
+  try { window.localStorage.setItem(inventoryStorageKey, JSON.stringify(items)) } catch {}
 }, { flush: 'sync' })
 
 watch(audioSettings, (levels) => {
@@ -229,7 +241,8 @@ onUnmounted(() => {
     :command="connection.command"
     :leave="leaveRoom"
   />
-  <PerksInventory v-else-if="homePerksOpen" v-model="equippedPerks" class="game-scene" @back="closeHomePerks" />
+  <PerksInventory v-else-if="homePerksOpen" v-model="equippedPerks" v-model:items="equippedInventory"
+    class="game-scene" @back="closeHomePerks" />
   <main v-else ref="home" class="home game-scene">
     <section class="home-menu" aria-labelledby="game-title">
       <h1 id="game-title">Kill the Killer</h1>

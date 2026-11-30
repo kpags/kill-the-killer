@@ -351,7 +351,8 @@ test('only the equipped item can be used and a smoke cloud obscures other player
   assert.equal(smokeHeight, 200)
   assert.match(useSmokeInPark(game, owner.id, 0), /Equip Smoke/)
   assert.match(equipParkItem(game, owner.id, '__proto__'), /unavailable/)
-  for (const item of ['smoke', 'Rock']) {
+  assert.match(equipParkItem(game, owner.id, 'tear_gas'), /unavailable/)
+  for (const item of [smokeItem, rockItem]) {
     assert.equal(equipParkItem(game, owner.id, item), undefined)
     assert.equal(parkView(game, owner.id, 0).equippedItem, item)
     assert.match(attackInPark(game, owner.id, victim.id, 0, 'fist'), /Equip/)

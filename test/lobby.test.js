@@ -181,7 +181,7 @@ test('a timed Hitman tie broadcasts all winners and closes the room after the vi
   assert.deepEqual(hostEnd.state.result, guestEnd.state.result)
   assert.deepEqual(hostEnd.state.result.winners.map(({ name }) => name), ['Player 1', 'Player 2', 'Bot3'])
   assert.equal(hostEnd.state.matchEnded, true)
-  assert.match((await guest.command('equip_item', { itemId: 'Rock' })).error, /match has ended/)
+  assert.match((await guest.command('equip_item', { itemId: 'rock' })).error, /match has ended/)
   await Promise.all([
     host.waitFor(({ type }) => type === 'room_closed', 4000),
     guest.waitFor(({ type }) => type === 'room_closed', 4000),
