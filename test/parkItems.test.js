@@ -4,11 +4,12 @@ import atlases from '../assets/gameplay/atlases.json' with { type: 'json' }
 import { advanceParkCombat, attackInPark, equipParkItem, startParkItemSkill, stopParkItemSkill } from '../server/parkCombat.js'
 import { createParkSession, parkView, setParkInput, stepPark } from '../server/parkSession.js'
 import { useUtilityInPark } from '../server/parkSmoke.js'
-import { animationDuration, knifeBlinkOpacity, knifeImpactMs, knifeSkillRange, knifeTeleportBlinkMs, pistolShotAt,
+import { animationDuration, equippedAttackRange, knifeBlinkOpacity, knifeImpactMs, knifeSkillRange, knifeTeleportBlinkMs, pistolShotAt,
   skillHoldMs, spearFlightMs, spearSlowMs } from '../shared/combat.js'
 import { batItem, blowgunItem, flashbangItem, inventory, knifeItem, pistolItem, rockItem, smokeItem, spearItem,
   tearGasItem } from '../shared/inventory.js'
-import { colors, metersToMapPixels, walkSpeed } from '../shared/park.js'
+import { colors, metersToMapPixels, sprintSpeed, walkSpeed } from '../shared/park.js'
+import { nearestModel } from '../src/parkPicking.js'
 import { flashbangBlindMs, flashbangRadius, flashbangSpriteMs, smokeDurationMs, utilitySizes } from '../shared/smoke.js'
 
 function match(inventory, mode = 'Hitman', count = 4, perks = []) {
@@ -51,21 +52,30 @@ test('Tear Gas protects its user, resets exposure on exit, and only awards assig
   assert.equal(equipParkItem(game, owner.id, tearGasItem), undefined)
   assert.equal(useUtilityInPark(game, owner.id, tearGasItem, 10), undefined)
   assert.equal(owner.itemReadyAt[tearGasItem], 10 + inventory[tearGasItem].cooldown_in_seconds * 1000)
+  assert.deepEqual(game.soundEvents.get(owner.area).map(({ kind, listenerId }) => ({ kind, listenerId })), [
+    { kind: 'tear-gas-used', listenerId: owner.id },
+  ])
   const cloud = parkView(game, owner.id, 10).smokeClouds[0]
   assert.deepEqual(cloud, { itemId: tearGasItem, x: 150, y: 290, startedAt: 10, endsAt: 10 + smokeDurationMs, transparent: true })
   assert.equal(parkView(game, owner.id, 11).smokeObscured, false)
+  assert.equal(parkView(game, owner.id, 11).tearGasAffected, undefined)
   assert.equal(parkView(game, victim.id, 11).smokeObscured, false)
+  assert.equal(parkView(game, victim.id, 11).tearGasAffected, true)
   assert.equal(parkView(game, survivor.id, 11).smokeObscured, true)
+  assert.equal(parkView(game, survivor.id, 11).tearGasAffected, true)
   assert.equal(parkView(game, survivor.id, 11).smokeClouds[0].transparent, undefined)
   assert.equal(parkView(game, remote.id, 11).smokeClouds.length, 0)
+  assert.equal(parkView(game, remote.id, 11).tearGasAffected, undefined)
   survivor.x += 86
   advanceParkCombat(game, 2000)
+  assert.equal(parkView(game, survivor.id, 2000).tearGasAffected, undefined)
   survivor.x -= 86
   advanceParkCombat(game, 2010)
   advanceParkCombat(game, 3009)
   assert.equal(victim.life, 'alive')
   advanceParkCombat(game, 3010)
   assert.equal(victim.life, 'dying')
+  assert.equal(parkView(game, victim.id, 3010).tearGasAffected, undefined)
   assert.equal(owner.life, 'alive')
   assert.equal(owner.kills, 1)
   const score = owner.score
@@ -124,6 +134,7 @@ test('Flashbang exposure is private, lasts five seconds, and scales with distanc
   outside.x += 301
   equipParkItem(game, owner.id, flashbangItem)
   assert.equal(useUtilityInPark(game, owner.id, flashbangItem, 100), undefined)
+  assert.deepEqual(game.soundEvents.get(owner.area).map(({ kind, listenerId }) => [kind, listenerId]), [['flashbang-used', undefined]])
   assert.equal(owner.itemReadyAt[flashbangItem], 100 + inventory[flashbangItem].cooldown_in_seconds * 1000)
   const view = actor => parkView(game, actor.id, 100)
   assert.deepEqual(view(owner).flashbangs[0], { x: 150, y: 290, startedAt: 100, endsAt: 100 + flashbangSpriteMs })
@@ -148,6 +159,7 @@ test('Butterfly Knife needs two normal hits and only teleports after its active 
   const { game, actors: [owner, victim, farTarget] } = match([knifeItem, blowgunItem, null, null])
   victim.x += 11
   assert.equal(attackInPark(game, owner.id, victim.id, 0), undefined)
+  assert.deepEqual(game.soundEvents.get(owner.area).map(({ kind }) => kind), ['butterfly-knife-used'])
   assert.equal(owner.pose, 'stab')
   assert.equal(victim.life, 'alive')
   const model = (actor, at) => parkView(game, owner.id, at).actors.find(({ id }) => id === actor.id)
@@ -176,13 +188,16 @@ test('Butterfly Knife needs two normal hits and only teleports after its active 
   assert.match(attackInPark(game, owner.id, farTarget.id, armedAt), /within 12 pixels/)
   farTarget.pose = 'idle'
   const origin = owner.x
+  game.soundEvents.clear()
   assert.equal(attackInPark(game, owner.id, farTarget.id, armedAt), undefined)
+  assert.equal(game.soundEvents.size, 0)
   assert.equal(owner.x, origin)
   assert.equal(model(owner, armedAt).teleportBlinkAt, armedAt)
   advanceParkCombat(game, armedAt + knifeTeleportBlinkMs - 1)
   assert.equal(farTarget.life, 'alive')
   const arrival = armedAt + knifeTeleportBlinkMs
   advanceParkCombat(game, arrival)
+  assert.deepEqual(game.soundEvents.get(owner.area).map(({ kind }) => kind), ['butterfly-knife-used', 'kill'])
   assert.equal(farTarget.life, 'dying')
   assert.equal(owner.x, farTarget.x - 8)
   assert.equal(model(owner, arrival).teleportBlinkAt, arrival)
@@ -201,6 +216,7 @@ test('a teleport sequence dims and restores the model twice and respects reduced
 })
 
 test('Fist and Spiked Bat apply kill skills with catalog cooldowns and the equipped Bat slows movement', () => {
+  for (const color of colors) assert.equal(animationDuration(color, 'bat-swing'), 540)
   for (const item of ['fist', batItem]) {
     const { game, actors: [owner, victim, observer, hunter] } = match([item, null, null, null])
     victim.x += 10
@@ -208,19 +224,50 @@ test('Fist and Spiked Bat apply kill skills with catalog cooldowns and the equip
     assert.equal(attackInPark(game, owner.id, victim.id, 0), undefined)
     assert.equal(owner.skillReadyAt[item], inventory[item].active_skill.cooldown_in_seconds * 1000)
     assert.equal(owner.itemReadyAt[item], undefined)
-    advanceParkCombat(game, 500)
+    advanceParkCombat(game, 700)
     const x = owner.x
-    setParkInput(owner, { x: 1, y: 0, sprint: false }, 500)
-    stepPark(game, 100, 500)
+    setParkInput(owner, { x: 1, y: 0, sprint: false }, 700)
+    stepPark(game, 100, 700)
     const multiplier = item === 'fist' ? 1.05 : 0.97
     assert.ok(Math.abs(owner.x - x - walkSpeed * multiplier / 10) < 0.0001)
     if (item === batItem) {
-      assert.equal(parkView(game, owner.id, 500).actors.find(({ id }) => id === hunter.id).exposed, true)
-      assert.equal(parkView(game, observer.id, 500).actors.find(({ id }) => id === hunter.id).exposed, undefined)
+      assert.deepEqual(game.soundEvents.get(owner.area).map(({ kind }) => kind), ['spiked-bat-used', 'kill'])
+      const mark = (viewer, subject, now) => parkView(game, viewer.id, now).actors.find(({ id }) => id === subject.id)?.hunterMarkedUntil
+      assert.equal(mark(owner, hunter, 4999), 5000)
+      assert.equal(mark(owner, hunter, 5000), undefined)
+      assert.equal(mark(observer, hunter, 700), undefined)
+      assert.equal(mark(owner, observer, 700), undefined)
+      assert.equal(mark(hunter, hunter, 700), undefined)
+      hunter.area = 1
+      assert.equal(mark(owner, hunter, 700), undefined)
+      hunter.area = 0
+      hunter.mode = 'hide'
+      assert.equal(mark(owner, hunter, 700), undefined)
+      const sprintX = owner.x
+      setParkInput(owner, { x: 1, y: 0, sprint: true }, 800)
+      stepPark(game, 100, 800)
+      assert.ok(Math.abs(owner.x - sprintX - sprintSpeed * multiplier / 10) < 0.0001)
     }
   }
 })
 
+test('Knife and Bat use their catalog ranges unless Gomu Gomu sets the normal range to 44 pixels', () => {
+  for (const [item, base] of [[knifeItem, 12], [batItem, 15]]) {
+    for (const [perks, range] of [[[], base], [['gomu_gomu'], 44]]) {
+      const { game, actors: [owner, victim] } = match([item, null, null, null], 'Hitman', 2, perks)
+      assert.equal(equippedAttackRange(item, owner.area, owner.perks), range)
+      victim.x = owner.x + range + 0.01
+      assert.equal(nearestModel([owner, victim], owner, range), null)
+      assert.equal(attackInPark(game, owner.id, victim.id, 0), `Move within ${range} pixels of that model.`)
+      assert.equal(game.soundEvents.size, 0)
+      victim.x = owner.x + range
+      assert.equal(nearestModel([owner, victim], owner, range), victim.id)
+      assert.equal(attackInPark(game, owner.id, victim.id, 0), undefined)
+      assert.equal(owner.pose, item === knifeItem ? 'stab' : 'bat-swing')
+      assert.equal(victim.life, item === knifeItem ? 'alive' : 'dying')
+    }
+  }
+})
 test('ranged weapons start the catalog cooldown or the Extra Ammo override on use', () => {
   for (const item of [blowgunItem, pistolItem, spearItem]) {
     for (const extraAmmo of [false, true]) {
@@ -252,7 +299,12 @@ test('Pistol starts its trace at the muzzle flash and shares its death impact wi
     itemId: pistolItem, shooterColor: shooter.color, from: shot.from, to: shot.to,
     startedAt: shot.startedAt, hitAt: shot.hitAt,
   })
+  advanceParkCombat(game, shot.startedAt - 1)
+  assert.equal(game.soundEvents.size, 0)
+  advanceParkCombat(game, shot.startedAt)
+  assert.deepEqual(game.soundEvents.get(shooter.area).map(({ kind, listenerId }) => [kind, listenerId]), [['pistol-used', undefined]])
   advanceParkCombat(game, shot.hitAt - 1)
+  assert.equal(game.soundEvents.get(shooter.area).length, 1)
   assert.equal(victim.life, 'alive')
   advanceParkCombat(game, shot.hitAt)
   const model = (viewer, at) => parkView(game, viewer.id, at).actors.find(({ id }) => id === victim.id)
@@ -274,7 +326,10 @@ test('Throwing Spear plays the throw and 20ms flight frames, then completes head
   assert.equal(shot.hitAt - shot.startedAt, spearFlightMs)
   assert.equal(view.blowgunTraces.length, 0)
   assert.equal(view.spearThrows[0].hitAt, shot.hitAt)
+  advanceParkCombat(game, shot.hitAt - 1)
+  assert.equal(game.soundEvents.size, 0)
   advanceParkCombat(game, shot.hitAt)
+  assert.deepEqual(game.soundEvents.get(victim.area).map(({ kind }) => kind), ['throwing-spear-used'])
   const endsAt = shot.hitAt + animationDuration(victim.color, 'head-hit')
   const model = (now) => parkView(game, victim.id, now).actors.find(({ id }) => id === victim.id)
   assert.deepEqual(model(shot.hitAt).spearImpact, { startedAt: shot.hitAt, endsAt, facing: victim.facing })
@@ -287,4 +342,15 @@ test('Throwing Spear plays the throw and 20ms flight frames, then completes head
   setParkInput(victim, { x: 1, y: 0, sprint: false }, endsAt)
   stepPark(game, 100, endsAt)
   assert.ok(Math.abs(victim.x - x - walkSpeed * 0.2 / 10) < 0.0001)
+})
+
+test('a dodged spear never plays its impact sound', () => {
+  const { game, actors: [thrower, victim] } = match([null, spearItem, null, null])
+  game.random = () => 0
+  victim.perks = ['dodgeball_artist', null]
+  victim.x += 100
+  assert.equal(attackInPark(game, thrower.id, victim.id, 100), undefined)
+  advanceParkCombat(game, game.projectiles[0].hitAt)
+  assert.equal(victim.spearImpact, undefined)
+  assert.equal(game.soundEvents.size, 0)
 })

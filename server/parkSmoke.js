@@ -10,6 +10,14 @@ function inCloud(actor, cloud) {
   return Math.hypot((actor.x - cloud.x) / (width / 2), (actor.y - cloud.y) / (height / 2)) <= 1
 }
 
+function inTearGas(actor, cloud) {
+  return cloud.ownerId !== actor.id && inCloud(actor, cloud)
+}
+
+export function isTearGasAffected(actor, activeClouds) {
+  return activeClouds.some((cloud) => cloud.itemId === tearGasItem && inTearGas(actor, cloud))
+}
+
 export function obscuringCloud(actor, clouds, now, viewerId = actor?.id) {
   if (!isLiving(actor) || (viewerId === actor.id && hasPerk(actor, 'gas_mask'))) return
   let obscuring
@@ -45,8 +53,7 @@ export function tearGasDeaths(game, now) {
   for (const cloud of game.smokeClouds) {
     if (cloud.itemId !== tearGasItem) continue
     for (const actor of game.players.values()) {
-      if (actor.id === cloud.ownerId) continue
-      if (!inCloud(actor, cloud)) {
+      if (!inTearGas(actor, cloud)) {
         cloud.exposedAt.delete(actor.id)
         continue
       }
@@ -76,6 +83,7 @@ export function useUtilityInPark(game, playerId, itemId, now) {
   actor.itemReadyAt[itemId] = now + itemCooldownMs[itemId]
   if (itemId === flashbangItem) {
     deployFlashbang(game, actor, now)
+    queueParkSound(game, actor.area, 'flashbang-used')
     return
   }
   const cloud = { itemId, x: actor.x, y: actor.y, ownerId: actor.id, ownerName: actor.name, ownerColor: actor.color,
@@ -83,11 +91,12 @@ export function useUtilityInPark(game, playerId, itemId, now) {
   if (itemId === tearGasItem) {
     cloud.exposedAt = new Map()
     for (const other of game.players.values()) {
-      if (other !== actor && inCloud(other, cloud)) cloud.exposedAt.set(other.id, now)
+      if (inTearGas(other, cloud)) cloud.exposedAt.set(other.id, now)
     }
   }
   game.smokeClouds.push(cloud)
   if (itemId === smokeItem) queueParkSound(game, actor.area, 'smoke-used')
+  else queueParkSound(game, actor.area, 'tear-gas-used', actor.id)
 }
 
 export function useSmokeInPark(game, playerId, now) {

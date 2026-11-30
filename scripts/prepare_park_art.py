@@ -36,6 +36,7 @@ POSES = {
     "throw": (("throw.gif",), 120),
     "kill": (("kill.gif",), 120),
     "stab": (("stab.gif",), 120),
+    "bat-swing": (("bat_swing.gif",), 120),
     "punch": (("punch.gif",), 120),
     "death": (("death.gif",), 120),
     "pre-stun": (("pre-stun.gif",), 120),
@@ -145,7 +146,7 @@ def pistol_flash(frames):
 def actor_atlas(color, pose, sources, body_height):
     frames = []
     durations = []
-    preserve_details = pose.startswith("phone-") or pose in {"blowgun", "pistol", "stab"}
+    preserve_details = pose.startswith("phone-") or pose in {"blowgun", "pistol", "stab", "bat-swing"}
     consumable = pose in {"consume", "drink"}
     for source in sources:
         with Image.open(ASSETS / "stickmen" / color / source) as image:
@@ -157,7 +158,7 @@ def actor_atlas(color, pose, sources, body_height):
     original_bounds = bounds
     flash = pistol_flash(frames) if pose == "pistol" else None
     muzzle = None
-    combat = pose in {"kill", "stab", "pistol", "punch", "death", "pre-stun", "stun", "throw"}
+    combat = pose in {"kill", "stab", "bat-swing", "pistol", "punch", "death", "pre-stun", "stun", "throw"}
     fixed_crop = combat or consumable or pose in {"phone-one", "blowgun", "head-hit", "face-hit"}
     if fixed_crop:
         # A common crop preserves the sprite's origin across frames.

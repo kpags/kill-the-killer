@@ -4,7 +4,7 @@
     "roller_skates": "Increase walk and sprint speed by 50%.",
     "helmet": "30% chance of not being stunned by the assigned target only.",
     "extra_ammo": "25% chance for the next cooldown of a range weapon to be 3 seconds only.",
-    "gomu_gomu": "Increase range of a melee item by 120%.",
+    "gomu_gomu": "Extends normal melee attacks to 44 map pixels.",
     "athletic": "Increase speed of stamina regeneration by 50% and decrease stamina consumption by 30%.",
     "prey_instincts": "When just standing or sitting, show the killer with blinking black color on their character. The closer the killer is, the intensity of the blinking will be.",
     "predator_instincts": "When just standing or sitting, show the assigned target with blinking red color on their character. The closer the target is, the intensity of the blinking will be.",

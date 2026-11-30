@@ -37,7 +37,8 @@
         "name": "Spiked Bat",
         "effect": "Short range attack.",
         "active_skill": {
-            "effect": "Reveals nearby killer/s in an area after a successful assigned target kill.",
+            "effect": "Reveals nearby killer/s in an area after a successful assigned target kill for 5 seconds.",
+            "duration_in_seconds": 5,
             "cooldown_in_seconds": 20,
             "type": "passive"
         },

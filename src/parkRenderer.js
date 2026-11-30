@@ -797,9 +797,31 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     }
     let feedbackTop = null
     let notTargetFeedbackAt
-    if (!state.smokeObscured && ((head && feedback.length) || actorFeedback.length)) {
+    const hunters = actors.filter(({ hunterMarkedUntil }) => hunterMarkedUntil > serverNow)
+    if (!state.smokeObscured && ((head && feedback.length) || actorFeedback.length || hunters.length)) {
       ctx.save()
       ctx.setTransform(width / canvas.clientWidth, 0, 0, height / canvas.clientHeight, 0, 0)
+      if (hunters.length) {
+        ctx.save()
+        ctx.font = '900 26px system-ui, sans-serif'
+        ctx.textAlign = 'center'
+        ctx.textBaseline = 'bottom'
+        ctx.lineJoin = 'round'
+        ctx.lineWidth = 6
+        ctx.strokeStyle = '#ff283d'
+        ctx.fillStyle = '#ffdf38'
+        const blink = reducedMotion.matches || Math.floor(serverNow / 250) % 2 === 0
+        for (const hunter of hunters) {
+          const { x, y } = screenHead(hunter)
+          if (x < 0 || x > canvas.clientWidth) continue
+          const baseline = Math.max(32, y - 6)
+          ctx.globalAlpha = blink ? 1 : 0.25
+          ctx.strokeText('!', x, baseline)
+          ctx.globalAlpha = 1
+          ctx.fillText('!', x, baseline)
+        }
+        ctx.restore()
+      }
       ctx.filter = penaltyFilter
       if (head && feedback.length) {
         feedbackTop = paintFeedback(ctx, feedback, head, serverNow, canvas.clientWidth)

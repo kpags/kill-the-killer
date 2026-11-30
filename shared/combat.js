@@ -22,6 +22,7 @@ export const skillHoldMs = 700
 export const spearSlowMs = 15_000
 export const spearSpeedFactor = 0.2
 export const meleeSkillEffectMs = 3000
+export const batRevealMs = inventory[batItem].active_skill.duration_in_seconds * 1000
 export const poisonMs = 3000
 export const poisonBlinkMs = 200
 export const poisonSpeedFactor = 0.5
@@ -31,7 +32,8 @@ export const stunMs = 3000
 export const targetSearchMs = 3000
 export const winnerDisplayMs = 3000
 export const screamPoses = ['scream-one', 'scream-two', 'scream-three']
-export const oneShotPoses = new Set(['kill', 'stab', 'punch', 'death', 'pre-stun', 'consume', 'drink', 'blowgun', 'pistol', 'head-hit', 'face-hit', 'throw'])
+export const oneShotPoses = new Set(['kill', 'stab', 'bat-swing', 'punch', 'death', 'pre-stun', 'consume', 'drink', 'blowgun',
+  'pistol', 'head-hit', 'face-hit', 'throw'])
 export const killFlashMs = 420
 export const combatFeedbackMs = 1200
 export const npcPenaltyMs = 10_000
@@ -99,8 +101,8 @@ export function equippedAttackRange(item, area, perks) {
     return (areas[area]?.width ?? 0) * Number.parseFloat(inventory[item].max_distance) / 100
   }
   if (inventoryCategory(item) !== 'melee') return 0
-  const range = item === 'fist' ? attackRange : Number.parseFloat(inventory[item].max_distance)
-  return perks?.includes('gomu_gomu') ? range * 2.2 : range
+  if (perks?.includes('gomu_gomu')) return attackRange * 2.2
+  return item === 'fist' ? attackRange : Number.parseFloat(inventory[item].max_distance)
 }
 
 export function canKnifeTeleport(attacker, target) {

@@ -1,6 +1,7 @@
 import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { areas } from '../shared/park.js'
 import { npcPenaltyMs } from '../shared/combat.js'
+import { smokeItem, tearGasItem } from '../shared/inventory.js'
 import { fireworksSceneTime } from './parkFireworks.js'
 import clickUrl from '../assets/sounds/menu/buttons/click.mp3'
 import hoverUrl from '../assets/sounds/menu/buttons/hover.mp3'
@@ -25,7 +26,10 @@ for (const [path, url] of Object.entries(ambienceAssets)) {
 const ambienceVolume = 0.15
 const combatAssets = import.meta.glob('../assets/sounds/in_game/**/*.mp3',
   { eager: true, import: 'default', query: '?url' })
-const smokeAffectedUrl = combatAssets['../assets/sounds/in_game/items/smoke/affected.mp3']
+const cloudSoundUrls = {
+  [smokeItem]: combatAssets['../assets/sounds/in_game/items/smoke/affected.mp3'],
+  [tearGasItem]: combatAssets['../assets/sounds/in_game/items/tear_gas/affected.mp3'],
+}
 const combatDirectories = {
   kill: 'kill',
   'pre-stun': 'pre_stun',
@@ -46,6 +50,12 @@ const singleEffects = {
   'blowgun-death': 'items/poisoned_blowgun/death.mp3',
   'blowgun-not-target': 'items/poisoned_blowgun/not_target.mp3',
   'blowgun-used': 'items/poisoned_blowgun/used.mp3',
+  'butterfly-knife-used': 'items/butterfly_knife/used.mp3',
+  'spiked-bat-used': 'items/spiked_bat/used.mp3',
+  'flashbang-used': 'items/flashbang/used.mp3',
+  'pistol-used': 'items/pistol/used.mp3',
+  'tear-gas-used': 'items/tear_gas/used.mp3',
+  'throwing-spear-used': 'items/throwing_spear/used.mp3',
   'smoke-used': 'items/smoke/used.mp3',
   'rock-used': 'items/rock/used.mp3',
   'rock-hit': 'items/rock/hit.mp3',
@@ -79,11 +89,21 @@ function takeNextTrack(playlist) {
 export function useGameAudio(settings, menuActive, park) {
   const parkArea = computed(() => menuActive.value ? null : park.value?.area)
   const winnerVisible = computed(() => !menuActive.value && Boolean(park.value?.result))
-  const inSmoke = computed(() => !menuActive.value && Boolean(park.value?.smokeObscured))
+  const affectedCloud = computed(() => {
+    if (menuActive.value || park.value?.matchEnded) return
+    if (park.value?.tearGasAffected) return tearGasItem
+    if (park.value?.smokeObscured && park.value.smokeItem !== tearGasItem) return smokeItem
+  })
   const ambienceSilenced = computed(() => winnerVisible.value || Boolean(park.value?.penaltyUntil || park.value?.crowdReacting))
   const click = new Audio(clickUrl)
   const hover = new Audio(hoverUrl)
-  const smokeAffected = new Audio(smokeAffectedUrl)
+  const cloudSounds = new Map()
+  for (const [item, url] of Object.entries(cloudSoundUrls)) {
+    const audio = new Audio(url)
+    audio.preload = 'auto'
+    audio.loop = true
+    cloudSounds.set(item, audio)
+  }
   const music = new Audio()
   const ambience = new Audio()
   const menu = { tracks: [firstTrack, secondTrack, thirdTrack], queue: [], current: null, time: 0 }
@@ -95,8 +115,6 @@ export function useGameAudio(settings, menuActive, park) {
   const penaltyEffects = new Map()
   click.preload = 'auto'
   hover.preload = 'auto'
-  smokeAffected.preload = 'auto'
-  smokeAffected.loop = true
   let context
   let musicGain
   let effectsGain
@@ -117,7 +135,7 @@ export function useGameAudio(settings, menuActive, park) {
     } else {
       click.volume = sfx / 100
       hover.volume = sfx / 100
-      smokeAffected.volume = sfx / 100
+      for (const audio of cloudSounds.values()) audio.volume = sfx / 100
       music.volume = musicLevel / 100
       ambience.volume = areaLevel
       for (const clip of fallbackEffects) clip.volume = sfx / 100
@@ -302,13 +320,15 @@ export function useGameAudio(settings, menuActive, park) {
     }
   }
 
-  function syncSmokeSound() {
+  function syncCloudSound() {
     if (!activated) return
-    if (inSmoke.value) {
-      if (smokeAffected.paused) smokeAffected.play().catch(() => {})
-    } else if (!smokeAffected.paused) {
-      smokeAffected.pause()
-      smokeAffected.currentTime = 0
+    for (const [item, audio] of cloudSounds) {
+      if (item === affectedCloud.value) {
+        if (audio.paused) audio.play().catch(() => {})
+      } else if (!audio.paused) {
+        audio.pause()
+        audio.currentTime = 0
+      }
     }
   }
 
@@ -364,7 +384,7 @@ export function useGameAudio(settings, menuActive, park) {
       ambienceGain.connect(context.destination)
       context.createMediaElementSource(click).connect(effectsGain)
       context.createMediaElementSource(hover).connect(effectsGain)
-      context.createMediaElementSource(smokeAffected).connect(effectsGain)
+      for (const audio of cloudSounds.values()) context.createMediaElementSource(audio).connect(effectsGain)
       context.createMediaElementSource(music).connect(musicGain)
       context.createMediaElementSource(ambience).connect(ambienceGain)
     }
@@ -375,7 +395,7 @@ export function useGameAudio(settings, menuActive, park) {
       syncPenaltySounds()
     }
     if (context && context.state !== 'running') context.resume().catch(() => {})
-    syncSmokeSound()
+    syncCloudSound()
     syncAmbience()
     if (playlist?.current) playMusic()
     else startNextTrack()
@@ -402,7 +422,7 @@ export function useGameAudio(settings, menuActive, park) {
   watch(settings, () => { if (activated) setVolume() }, { flush: 'sync' })
   watch([menuActive, parkArea, winnerVisible], syncPlaylist, { immediate: true, flush: 'sync' })
   watch([menuActive, park], syncPenaltySounds, { flush: 'sync' })
-  watch(inSmoke, syncSmokeSound, { flush: 'sync' })
+  watch(affectedCloud, syncCloudSound, { flush: 'sync' })
   watch([parkArea, ambienceSilenced], syncAmbience, { flush: 'sync' })
 
   onMounted(() => {
@@ -423,7 +443,7 @@ export function useGameAudio(settings, menuActive, park) {
     document.removeEventListener('click', playClick, true)
     stopCombatSounds()
     for (const id of penaltyEffects.keys()) stopPenaltySound(id)
-    for (const audio of [click, hover, music, smokeAffected, ambience]) audio.pause()
+    for (const audio of [click, hover, music, ambience, ...cloudSounds.values()]) audio.pause()
     context?.close().catch(() => {})
   })
 

@@ -1,5 +1,5 @@
 import { areas, constrain, randomGroundPoint } from '../shared/park.js'
-import { animationDuration, blowgunFlightMs, blowgunItem, canKnifeTeleport,
+import { animationDuration, batRevealMs, blowgunFlightMs, blowgunItem, canKnifeTeleport,
   blowgunTraceFadeMs, blowgunWindupMs, combatCueFadeMs, combatFeedbackDuration, deathFadeMs, equippedAttackRange, inAttackRange, isLiving,
   isRockStunned, isSurvivalContender, knifeSkillRange, knifeTeleportBlinkMs, meleeSkillEffectMs, npcPenaltyMs, penaltyNoticeLimit, pistolShotAt, poisonMs,
   respawnDelayMs, rockFlightMs, rockItem, rockWindupMs,
@@ -131,7 +131,7 @@ function activateMeleeKillSkill(actor, itemId, now) {
   if (actor.skillReadyAt[itemId] > now) return
   actor.skillReadyAt[itemId] = now + itemSkillCooldownMs[itemId]
   if (itemId === 'fist') actor.fistSpeedUntil = now + meleeSkillEffectMs
-  else actor.batRevealUntil = now + meleeSkillEffectMs
+  else actor.batRevealUntil = now + batRevealMs
 }
 
 function killModel(game, victim, { actor, isTarget, killerName, killerColor, covert, itemId, gas = false }, now) {
@@ -283,6 +283,10 @@ function advanceProjectiles(game, now) {
     const { itemId, hitAt } = shot
     const keepUntil = hitAt + ([rockItem, spearItem].includes(itemId) ? 0 : blowgunTraceFadeMs)
     if (shot.resolved) return now < keepUntil
+    if (!game.result && itemId === pistolItem && !shot.muzzleSoundQueued && now >= shot.startedAt) {
+      shot.muzzleSoundQueued = true
+      queueParkSound(game, shot.area, 'pistol-used')
+    }
     const victim = game.players.get(shot.victimId) ?? game.npcs.get(shot.victimId)
     const targetInArea = isLiving(victim) && victim.area === shot.area && (victim.generation ?? 0) === shot.generation
     if (targetInArea && victim.mode !== 'hide') shot.to = { x: victim.x, y: victim.y }
@@ -292,6 +296,7 @@ function advanceProjectiles(game, now) {
         || dodgeAttack(game, victim, shot.attackerId, hitAt)) return now < keepUntil
       if (itemId === rockItem) stunWithRock(game, shot, victim)
       else if (itemId === spearItem) {
+        queueParkSound(game, victim.area, 'throwing-spear-used')
         finishSpearImpact(victim, hitAt)
         victim.spearImpact = { startedAt: hitAt, endsAt: hitAt + animationDuration(victim.color, 'head-hit'), facing: victim.facing }
       } else if (itemId === pistolItem) {
@@ -409,8 +414,14 @@ export function attackInPark(game, playerId, actorId, now, itemId) {
     return
   }
   const knife = itemId === knifeItem
-  beginCombat(actor, knife ? 'stab' : lethal ? 'kill' : 'punch', now)
-  if (knife) actor.knifeAttackAt = now
+  const bat = itemId === batItem
+  const pose = knife ? 'stab' : bat ? 'bat-swing' : lethal ? 'kill' : 'punch'
+  beginCombat(actor, pose, now)
+  if (knife) {
+    actor.knifeAttackAt = now
+    queueParkSound(game, actor.area, 'butterfly-knife-used')
+  }
+  if (bat) queueParkSound(game, actor.area, 'spiked-bat-used')
   if (!inAttackRange(actor, victim, equippedAttackRange(itemId, actor.area))) flashPerk(actor, 'gomu_gomu', now)
   if (dodgeAttack(game, victim, actor.id, now)) return
   if (knife) victim.knifeHitAt = now
@@ -472,6 +483,7 @@ function advanceKnifeTeleports(game, now) {
     actor.teleportBlinkAt = now
     beginCombat(actor, 'stab', arrivesAt)
     actor.knifeAttackAt = now
+    queueParkSound(game, actor.area, 'butterfly-knife-used')
     victim.knifeHitAt = arrivesAt
     killModel(game, victim, { actor, isTarget: true, itemId: knifeItem, killerName: actor.name, killerColor: actor.color }, arrivesAt)
   }

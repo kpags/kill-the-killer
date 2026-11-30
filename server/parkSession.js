@@ -11,7 +11,7 @@ import { advanceParkCombat, attackInPark, equipParkItem, refreshParkTargets } fr
 import { botDecisionMs, chooseBotIntent, createBotMemory, observeParkBot, steerParkBot } from './parkBots.js'
 import { compareHitmanPlayers, hitmanStats, parkMatchMs } from './parkMatch.js'
 import { penaltySoundsFor } from './parkSounds.js'
-import { isFlashBlinded, obscuringCloud, smokeObscuredUntil, useSmokeInPark } from './parkSmoke.js'
+import { isFlashBlinded, isTearGasAffected, obscuringCloud, smokeObscuredUntil, useSmokeInPark } from './parkSmoke.js'
 import { blowgunItem, normalizeInventorySlots, pistolItem, spearItem, tearGasItem } from '../shared/inventory.js'
 import { recordHidingExit } from './parkHiding.js'
 import { isBasketballSpot, simulateBasketballShot } from '../shared/basketball.js'
@@ -511,6 +511,7 @@ export function parkView(game, playerId, now) {
   const projectiles = game.projectiles.filter((shot) => shot.area === area && (!shot.covert || shot.attackerId === playerId))
   const clouds = game.smokeClouds.filter((cloud) => cloud.area === area && cloud.endsAt > now)
   const visionObscured = smokeObscured || Boolean(flashExposure?.length)
+  const markHunters = !game.result && isLiving(actor) && actor.batRevealUntil > now
   const instincts = instinctCues(game, actor, target, actors, visionObscured)
   const xrayReveal = !game.result && !visionObscured ? xrayView(game, actor, now) : undefined
   const active = {
@@ -545,6 +546,7 @@ export function parkView(game, playerId, now) {
     smokeOpaque,
     smokeUntil,
     smokeItem: cloud?.itemId,
+    ...(isTearGasAffected(actor, clouds) && { tearGasAffected: true }),
     smokeClouds: clouds.map(({ x, y, startedAt, endsAt, ownerId, itemId }) => ({
       x, y, startedAt, endsAt, ...(itemId === tearGasItem && { itemId }),
       ...((ownerId === actor.id ? itemId === tearGasItem : gasMask) && { transparent: true }),
@@ -619,8 +621,8 @@ export function parkView(game, playerId, now) {
       actionStartedAt: actionStartedAt ?? undefined,
       oneShot: mode === 'panic' && actionStartedAt != null ? true : undefined,
       ...(modelPenaltyUntil > now ? { penaltyGlowUntil: modelPenaltyUntil } : {}),
-      ...(id !== playerId && isLiving({ life }) && (assassinRevealUntil > now
-        || (actor.batRevealUntil > now && game.targets.get(id) === playerId)) ? { exposed: true } : {}),
+      ...(id !== playerId && isLiving({ life }) && assassinRevealUntil > now ? { exposed: true } : {}),
+      ...(markHunters && isLiving({ life }) && game.targets.get(id) === playerId && { hunterMarkedUntil: actor.batRevealUntil }),
       ...(poison ? { poisonedAt: poison.hitAt, poisonedUntil: poison.endsAt, poisonImpact: poison.impact } : {}),
       ...(spearImpact?.endsAt > now && { spearImpact }),
       ...(id !== playerId && pose === 'death' && pistolImpactAt != null && combat?.endsAt > now && { pistolImpactAt }),
