@@ -14,6 +14,7 @@ export const rockRange = 100
 export const rockWindupMs = 200
 export const rockFlightMs = 270
 export const rockSize = 30
+export const spearFlightMs = atlases['spear-projectile'].durations.reduce((sum, duration) => sum + duration, 0)
 export const knifeSkillRange = metersToMapPixels(inventory[knifeItem].active_skill.range_in_meters)
 export const knifeImpactMs = 500
 export const knifeTeleportBlinkMs = 140
@@ -30,7 +31,7 @@ export const stunMs = 3000
 export const targetSearchMs = 3000
 export const winnerDisplayMs = 3000
 export const screamPoses = ['scream-one', 'scream-two', 'scream-three']
-export const oneShotPoses = new Set(['kill', 'stab', 'punch', 'death', 'pre-stun', 'consume', 'drink', 'blowgun', 'head-hit', 'face-hit', 'throw'])
+export const oneShotPoses = new Set(['kill', 'stab', 'punch', 'death', 'pre-stun', 'consume', 'drink', 'blowgun', 'pistol', 'head-hit', 'face-hit', 'throw'])
 export const killFlashMs = 420
 export const combatFeedbackMs = 1200
 export const npcPenaltyMs = 10_000
@@ -61,6 +62,10 @@ export function combatPlaybackRate(pose) {
 export function animationDuration(color, pose) {
   const sourceDuration = atlases[`${color}-${pose}`].durations.reduce((sum, duration) => sum + duration, 0)
   return sourceDuration / combatPlaybackRate(pose)
+}
+
+export function pistolShotAt(color) {
+  return atlases[`${color}-pistol`].shotAt
 }
 
 export function isLiving(actor) {

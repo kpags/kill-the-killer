@@ -12,7 +12,7 @@ import { botDecisionMs, chooseBotIntent, createBotMemory, observeParkBot, steerP
 import { compareHitmanPlayers, hitmanStats, parkMatchMs } from './parkMatch.js'
 import { penaltySoundsFor } from './parkSounds.js'
 import { isFlashBlinded, obscuringCloud, smokeObscuredUntil, useSmokeInPark } from './parkSmoke.js'
-import { blowgunItem, inventoryCategory, normalizeInventorySlots, tearGasItem } from '../shared/inventory.js'
+import { blowgunItem, normalizeInventorySlots, pistolItem, spearItem, tearGasItem } from '../shared/inventory.js'
 import { recordHidingExit } from './parkHiding.js'
 import { isBasketballSpot, simulateBasketballShot } from '../shared/basketball.js'
 import { isFiringRangeSpot, rangeAttempts, rangeCoordinate, rangePoints, rangeResultMs, rangeShotDelayMs } from '../shared/firingRange.js'
@@ -557,8 +557,11 @@ export function parkView(game, playerId, now) {
     skillReadyAt: { ...actor.skillReadyAt },
     skillActivation: actor.skillActivation ?? undefined,
     blowgunCooldownMs: actor.blowgunCooldownMs,
-    blowgunTraces: projectiles.filter(({ itemId }) => inventoryCategory(itemId) === 'range')
-      .map(({ itemId, from, to, startedAt, hitAt }) => ({ from, to, startedAt, hitAt, ...(itemId !== blowgunItem && { itemId }) })),
+    blowgunTraces: projectiles.filter(({ itemId }) => itemId === blowgunItem || itemId === pistolItem)
+      .map(({ itemId, from, to, startedAt, hitAt, killerColor }) =>
+        ({ from, to, startedAt, hitAt, ...(itemId === pistolItem && { itemId, shooterColor: killerColor }) })),
+    spearThrows: projectiles.filter(({ itemId }) => itemId === spearItem)
+      .map(({ from, to, startedAt, hitAt }) => ({ from, to, startedAt, hitAt })),
     rockThrows: projectiles.filter(({ itemId }) => itemId === rockItem)
       .map(({ from, to, startedAt, hitAt }) => ({ from, to, startedAt, hitAt })),
     penaltyUntil,
@@ -607,7 +610,8 @@ export function parkView(game, playerId, now) {
     hidingMs: Math.ceil(Math.max(0, actor.hideUntil - now)),
     hidingCooldownMs: Math.max(0, Math.ceil(actor.hideReadyAt - now)),
     actors: actors.map(({ id, color, area: actorArea, x, y, facing, pose, mode, animationOffset, actionStartedAt,
-      life, combat, vanishesAt, generation, poison, rockStunnedUntil, helmetReaction, knifeAttackAt, knifeHitAt, teleportBlinkAt,
+      life, combat, vanishesAt, generation, poison, spearImpact, pistolImpactAt, rockStunnedUntil, helmetReaction,
+      knifeAttackAt, knifeHitAt, teleportBlinkAt,
       penaltyUntil: modelPenaltyUntil, assassinRevealUntil }) => ({
       id, color, area: actorArea, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10,
       facing, pose, hidden: mode === 'hide', animationOffset, life: life ?? 'alive',
@@ -618,6 +622,8 @@ export function parkView(game, playerId, now) {
       ...(id !== playerId && isLiving({ life }) && (assassinRevealUntil > now
         || (actor.batRevealUntil > now && game.targets.get(id) === playerId)) ? { exposed: true } : {}),
       ...(poison ? { poisonedAt: poison.hitAt, poisonedUntil: poison.endsAt, poisonImpact: poison.impact } : {}),
+      ...(spearImpact?.endsAt > now && { spearImpact }),
+      ...(id !== playerId && pose === 'death' && pistolImpactAt != null && combat?.endsAt > now && { pistolImpactAt }),
       ...(helmetReaction?.endsAt > now && isLiving({ life }) ? { helmetReaction } : {}),
       ...(now - knifeAttackAt < knifeImpactMs && { knifeAttackAt }),
       ...(now - knifeHitAt < knifeImpactMs && { knifeHitAt }),

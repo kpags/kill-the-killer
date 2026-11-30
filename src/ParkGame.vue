@@ -966,6 +966,7 @@ function readState() {
     heartbeatIntervalMs: props.state?.heartbeatIntervalMs,
     blowgunTraces: props.state?.blowgunTraces ?? [],
     rockThrows: props.state?.rockThrows ?? [],
+    spearThrows: props.state?.spearThrows ?? [],
     mode: props.state?.mode,
     spot: spot.value?.name ?? null,
     consumption: props.state?.consumption,

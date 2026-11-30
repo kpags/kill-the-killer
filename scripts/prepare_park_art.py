@@ -30,6 +30,7 @@ POSES = {
     "consume": (("food/1_consume.gif",), 120),
     "drink": (("drink.gif",), 120),
     "blowgun": (("blowgun.gif",), 120),
+    "pistol": (("pistol.gif",), 120),
     "head-hit": (("head_hit.gif",), 120),
     "face-hit": (("face_hit.gif",), 120),
     "throw": (("throw.gif",), 120),
@@ -126,10 +127,25 @@ def atlas(name, frames, durations):
     return {"width": width, "height": height, "columns": columns, "durations": durations}
 
 
+def pistol_flash(frames):
+    for index, frame in enumerate(frames):
+        flash = []
+        for y in range(frame.height // 6, frame.height // 2):
+            for x in range(frame.width * 3 // 4, frame.width):
+                r, g, b, alpha = frame.getpixel((x, y))
+                if r >= 180 and g >= 140 and b < 110 and alpha > 128:
+                    flash.append((x, y))
+        if flash:
+            nozzle_x = min(x for x, _ in flash)
+            base = [y for x, y in flash if x <= nozzle_x + 5]
+            return index, nozzle_x, (min(base) + max(base)) / 2
+    raise ValueError("No yellow muzzle flash found in the pistol animation")
+
+
 def actor_atlas(color, pose, sources, body_height):
     frames = []
     durations = []
-    preserve_details = pose.startswith("phone-") or pose in {"blowgun", "stab"}
+    preserve_details = pose.startswith("phone-") or pose in {"blowgun", "pistol", "stab"}
     consumable = pose in {"consume", "drink"}
     for source in sources:
         with Image.open(ASSETS / "stickmen" / color / source) as image:
@@ -139,7 +155,9 @@ def actor_atlas(color, pose, sources, body_height):
                 frames.append(actor_frame(frame, preserve_details=preserve_details, consumable=consumable))
     bounds = [frame.getchannel("A").getbbox() for frame in frames]
     original_bounds = bounds
-    combat = pose in {"kill", "stab", "punch", "death", "pre-stun", "stun", "throw"}
+    flash = pistol_flash(frames) if pose == "pistol" else None
+    muzzle = None
+    combat = pose in {"kill", "stab", "pistol", "punch", "death", "pre-stun", "stun", "throw"}
     fixed_crop = combat or consumable or pose in {"phone-one", "blowgun", "head-hit", "face-hit"}
     if fixed_crop:
         # A common crop preserves the sprite's origin across frames.
@@ -157,7 +175,7 @@ def actor_atlas(color, pose, sources, body_height):
         core_height = max(bottom - top for _, top, _, bottom in bounds)
         scale = body_height / core_height
     result = []
-    for frame, (left, top, right, bottom), original in zip(frames, bounds, original_bounds):
+    for index, (frame, (left, top, right, bottom), original) in enumerate(zip(frames, bounds, original_bounds)):
         model = frame.crop((left, top, right, bottom))
         model = model.resize(
             (round(model.width * scale), round(model.height * scale)), Image.Resampling.LANCZOS
@@ -171,8 +189,15 @@ def actor_atlas(color, pose, sources, body_height):
         # Keep the lowest body pixel on the ground, including the fallen corpse.
         ground_offset = round((bottom - original[3]) * scale) if combat else 0
         cell.paste(model, (left_offset, 132 - model.height + ground_offset))
+        if flash and index == flash[0]:
+            _, x, y = flash
+            muzzle = [round(left_offset - 80 + (x - left) * scale, 2),
+                      round(ground_offset - model.height + (y - top) * scale, 2)]
         result.append(cell)
-    return atlas(f"{color}-{pose}", result, durations)
+    metadata = atlas(f"{color}-{pose}", result, durations)
+    if flash:
+        metadata.update(muzzle=muzzle, shotAt=sum(durations[:flash[0]]))
+    return metadata
 
 
 def scene_atlas(folder):
@@ -251,16 +276,38 @@ def rock_atlas():
     return atlas("rock-projectile", frames, durations)
 
 
+def spear_atlas():
+    source = ASSETS / "images" / "inventory" / "attack" / "gif" / "throwing_spear_used.gif"
+    frames = []
+    with Image.open(source) as image:
+        for frame in ImageSequence.Iterator(image):
+            spear = frame.convert("RGBA").crop((4, 4, image.width - 4, image.height - 4))
+            spear.thumbnail((144, 144), Image.Resampling.LANCZOS)
+            red, green, blue, _ = spear.split()
+            light = ImageChops.lighter(red, ImageChops.lighter(green, blue))
+            spear.putalpha(light.point(lambda value: min(255, max(0, (value - 12) * 4))))
+            frames.append(spear)
+    tips = []
+    for frame in frames:
+        visible = frame.getchannel("A").point(lambda alpha: 255 if alpha >= 128 else 0)
+        tip_x = visible.getbbox()[2] - 1
+        edge = visible.crop((tip_x - 2, 0, tip_x + 1, frame.height)).getbbox()
+        tips.append([tip_x, (edge[1] + edge[3] - 1) / 2])
+    metadata = atlas("spear-projectile", frames, [20] * len(frames))
+    return {**metadata, "tips": tips}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--poses", nargs="+", choices=POSES, help="Update only these actor poses in existing atlases")
     parser.add_argument("--smoke", action="store_true", help="Update the smoke atlases in the existing manifest")
     parser.add_argument("--rock", action="store_true", help="Update the rock projectile atlas in the existing manifest")
+    parser.add_argument("--spear", action="store_true", help="Update the spear projectile atlas in the existing manifest")
     parser.add_argument("--utility-effects", action="store_true", help="Update Tear Gas and Flashbang in the existing manifest")
     parser.add_argument("--stab-impact", action="store_true", help="Update the stab hand effect in the existing manifest")
     args = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True)
-    incremental = args.poses or args.smoke or args.rock or args.utility_effects or args.stab_impact
+    incremental = args.poses or args.smoke or args.rock or args.spear or args.utility_effects or args.stab_impact
     metadata = json.loads((OUTPUT / "atlases.json").read_text(encoding="utf-8")) if incremental else {
         folder.name: scene_atlas(folder)
         for folder in sorted((ASSETS / "maps" / "park").iterdir())
@@ -275,6 +322,8 @@ def main():
         metadata.update(smoke_atlases())
     if args.rock or not incremental:
         metadata["rock-projectile"] = rock_atlas()
+    if args.spear or not incremental:
+        metadata["spear-projectile"] = spear_atlas()
     if args.utility_effects or not incremental:
         metadata.update(smoke_atlases("tear_gas", (123, 253, 51)))
         metadata["flashbang-used"] = flashbang_atlas()

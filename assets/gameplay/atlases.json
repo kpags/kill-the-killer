@@ -3241,5 +3241,170 @@
       70,
       70
     ]
+  },
+  "blue-pistol": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ],
+    "muzzle": [
+      34.95,
+      -86.58
+    ],
+    "shotAt": 300
+  },
+  "green-pistol": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ],
+    "muzzle": [
+      35.88,
+      -90.44
+    ],
+    "shotAt": 300
+  },
+  "orange-pistol": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ],
+    "muzzle": [
+      36.31,
+      -90.44
+    ],
+    "shotAt": 300
+  },
+  "purple-pistol": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ],
+    "muzzle": [
+      34.53,
+      -86.58
+    ],
+    "shotAt": 300
+  },
+  "red-pistol": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ],
+    "muzzle": [
+      36.31,
+      -90.44
+    ],
+    "shotAt": 300
+  },
+  "yellow-pistol": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ],
+    "muzzle": [
+      36.31,
+      -90.44
+    ],
+    "shotAt": 300
+  },
+  "spear-projectile": {
+    "width": 144,
+    "height": 144,
+    "columns": 4,
+    "durations": [
+      20,
+      20,
+      20,
+      20,
+      20,
+      20
+    ],
+    "tips": [
+      [
+        121,
+        29.0
+      ],
+      [
+        127,
+        37.5
+      ],
+      [
+        137,
+        50.5
+      ],
+      [
+        137,
+        59.5
+      ],
+      [
+        137,
+        64.0
+      ],
+      [
+        140,
+        65.5
+      ]
+    ]
   }
 }

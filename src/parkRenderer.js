@@ -4,7 +4,7 @@ import { blowgunTraceFadeMs, combatCueFadeMs, combatFeedbackDuration, combatPlay
   knifeImpactMs, oneShotPoses,
   npcPenaltyMs, penaltyFadeMs, poisonBlink, rockSize, targetKilledSlideMs } from '../shared/combat.js'
 import { frameAt, hoverOpacity, pickModel } from './parkPicking.js'
-import { flashbangItem, pistolItem, smokeItem, spearItem, tearGasItem } from '../shared/inventory.js'
+import { flashbangItem, pistolItem, smokeItem, tearGasItem } from '../shared/inventory.js'
 import { smokeDurationMs, smokeFadeMs, smokePlaybackRate, smokeViewTransitionMs, utilitySizes } from '../shared/smoke.js'
 
 const atlasUrls = import.meta.glob('../assets/gameplay/*.webp', { eager: true, import: 'default', query: '?url' })
@@ -82,23 +82,27 @@ function paintFeedback(ctx, feedback, head, now, width) {
   return feedbackTop
 }
 
-function paintBlowgunTraces(ctx, traces, now, area) {
+function paintRangedTraces(ctx, art, traces, now, area) {
   const headHeight = blowgunHeadHeight * area.modelScale
-  for (const { from, to, startedAt, hitAt, itemId } of traces) {
+  const modelScale = atlasScale * area.modelScale
+  for (const { from, to, startedAt, hitAt, itemId, shooterColor } of traces) {
     if (now < startedAt || now >= hitAt + blowgunTraceFadeMs) continue
     const phase = Math.min(1, (now - startedAt) / (hitAt - startedAt))
-    const tail = Math.max(0, phase - (itemId === spearItem ? 0.15 : 0.38))
-    const muzzle = from.x + from.facing * Math.min(13 * area.modelScale, Math.abs(to.x - from.x) / 2)
-    const dx = to.x - muzzle
-    const dy = to.y - from.y
+    const pistol = itemId === pistolItem
+    const tail = pistol ? 0 : Math.max(0, phase - 0.38)
+    const muzzle = pistol ? art[`${shooterColor}-pistol`]?.muzzle : null
+    const x = from.x + from.facing * (muzzle ? muzzle[0] * modelScale : Math.min(13 * area.modelScale, Math.abs(to.x - from.x) / 2))
+    const y = from.y + (muzzle ? muzzle[1] * modelScale : -headHeight)
+    const dx = to.x - x
+    const dy = to.y - headHeight - y
     ctx.save()
     ctx.globalAlpha = 1 - Math.max(0, now - hitAt) / blowgunTraceFadeMs
-    ctx.strokeStyle = itemId === spearItem ? '#b9753e' : itemId === pistolItem ? '#fff6d4' : '#ffdc88'
+    ctx.strokeStyle = pistol ? '#fff6d4' : '#ffdc88'
     ctx.lineWidth = 2 * area.modelScale
     ctx.lineCap = 'round'
     ctx.beginPath()
-    ctx.moveTo(muzzle + dx * tail, from.y - headHeight + dy * tail)
-    ctx.lineTo(muzzle + dx * phase, from.y - headHeight + dy * phase)
+    ctx.moveTo(x + dx * tail, y + dy * tail)
+    ctx.lineTo(x + dx * phase, y + dy * phase)
     ctx.stroke()
     ctx.restore()
   }
@@ -136,6 +140,14 @@ function paintFrame(ctx, atlas, index, x = 0, y = 0, drawWidth = atlas.width, dr
   ctx.drawImage(image, index % columns * width, Math.floor(index / columns) * height, width, height, x, y, drawWidth, drawHeight)
 }
 
+function paintStabImpact(ctx, atlas, age, duration, x, y, size) {
+  const scale = size / Math.max(atlas.width, atlas.height)
+  const width = scale * atlas.width
+  const height = scale * atlas.height
+  paintFrame(ctx, atlas, frameAt(atlas, age * atlas.duration / duration, true),
+    x - width / 2, y - height / 2, width, height)
+}
+
 function frontHand({ points, head }) {
   const arms = points.filter(([, y]) => y >= head.y + 37 && y <= head.y + 77)
   const reach = arms.reduce((right, [x]) => Math.max(right, x), -Infinity)
@@ -154,6 +166,28 @@ function paintRockThrows(ctx, atlas, throws, now, area) {
     const x = fromX + (to.x - fromX) * phase
     const y = from.y + (to.y - from.y) * phase - handHeight - 22 * Math.sin(Math.PI * phase)
     paintFrame(ctx, atlas, frameAt(atlas, now - startedAt, true), x - rockSize / 2, y - rockSize / 2, rockSize, rockSize)
+  }
+}
+
+function paintSpearThrows(ctx, atlas, throws, now, area) {
+  const handHeight = standingHeight * area.modelScale * 0.67
+  const headHeight = blowgunHeadHeight * area.modelScale
+  const scale = 64 * area.modelScale / Math.max(atlas.width, atlas.height)
+  for (const { from, to, startedAt, hitAt } of throws) {
+    if (now < startedAt || now >= hitAt) continue
+    const age = now - startedAt
+    const phase = age / (hitAt - startedAt)
+    const x = from.x + from.facing * Math.min(14 * area.modelScale, Math.abs(to.x - from.x) / 2)
+    const y = from.y - handHeight
+    const dx = to.x - x
+    const dy = to.y - headHeight - y
+    const frame = frameAt(atlas, age, true)
+    const [tipX, tipY] = atlas.tips[frame]
+    ctx.save()
+    ctx.translate(x + dx * phase, y + dy * phase)
+    ctx.rotate(Math.atan2(dy, dx))
+    paintFrame(ctx, atlas, frame, -tipX * scale, -tipY * scale, atlas.width * scale, atlas.height * scale)
+    ctx.restore()
   }
 }
 
@@ -499,8 +533,9 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       const previous = visible.get(actor.id)
       const groundPose = actor.groundPose ?? actor.pose
       const poseTime = previous?.groundPose === groundPose ? previous.poseTime : time - (actor.animationOffset ?? 0)
-      const impactAge = serverNow - actor.poisonedAt
-      const impactPose = actor.poisonImpact?.pose ?? 'head-hit'
+      const spearReacting = actor.spearImpact?.endsAt > serverNow
+      const impactAge = serverNow - (spearReacting ? actor.spearImpact.startedAt : actor.poisonedAt)
+      const impactPose = spearReacting ? 'head-hit' : actor.poisonImpact?.pose ?? 'head-hit'
       const impactAtlas = art[`${actor.color}-${impactPose}`]
       const reacting = impactAge >= 0 && impactAge < impactAtlas.duration
       const helmetReacting = !actor.combat && actor.helmetReaction?.endsAt > serverNow
@@ -519,7 +554,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         && !previous.combat && !actor.combat && previous.generation === actor.generation
       return {
         ...actor,
-        facing: reacting ? actor.poisonImpact?.facing ?? actor.facing : actor.facing,
+        facing: reacting ? (spearReacting ? actor.spearImpact.facing : actor.poisonImpact?.facing) ?? actor.facing : actor.facing,
         pose,
         groundPose,
         poseTime,
@@ -571,7 +606,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     } else {
       paintFrame(ctx, scene, sceneFrame)
     }
-    paintBlowgunTraces(ctx, state.blowgunTraces ?? [], serverNow, area)
+    paintRangedTraces(ctx, art, state.blowgunTraces ?? [], serverNow, area)
 
     const instinctModels = state.instinctCues && new Map(state.instinctCues.map((cue) => [cue.id, cue]))
     const shadowRadius = 19 * area.modelScale
@@ -656,13 +691,15 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       if (stabAge >= 0 && stabAge < knifeImpactMs) {
         const shape = silhouette(actor.atlas, actor.frame)
         const { x, y } = shape.hand ??= frontHand(shape)
-        const impact = art['knife-hand-impact']
-        const scale = 24 / Math.max(impact.width, impact.height)
-        const width = scale * impact.width
-        const height = scale * impact.height
         ctx.globalAlpha = actor.opacity
-        paintFrame(ctx, impact, frameAt(impact, stabAge * impact.duration / knifeImpactMs, true),
-          x - width / 2, y - height / 2, width, height)
+        paintStabImpact(ctx, art['knife-hand-impact'], stabAge, knifeImpactMs, x, y, 24)
+      }
+      const pistolAge = serverNow - actor.pistolImpactAt
+      const pistolDuration = actor.combat?.endsAt - actor.pistolImpactAt
+      if (actor.id !== playerId && pistolAge >= 0 && pistolAge < pistolDuration) {
+        const { head } = silhouette(actor.atlas, actor.frame)
+        ctx.globalAlpha = actor.opacity
+        paintStabImpact(ctx, art['knife-hand-impact'], pistolAge, pistolDuration, head.x, head.y + 25, 64)
       }
       ctx.restore()
       const impactAge = serverNow - actor.poisonedAt
@@ -672,6 +709,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     }
 
     if (state.rockThrows?.length) paintRockThrows(ctx, art['rock-projectile'], state.rockThrows, serverNow, area)
+    if (state.spearThrows?.length) paintSpearThrows(ctx, art['spear-projectile'], state.spearThrows, serverNow, area)
     let faded = 0
     const silhouetteReach = 55 * area.modelScale
     area.foreground.forEach((region, index) => {

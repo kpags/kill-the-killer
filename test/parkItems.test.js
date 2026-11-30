@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import atlases from '../assets/gameplay/atlases.json' with { type: 'json' }
 import { advanceParkCombat, attackInPark, equipParkItem, startParkItemSkill, stopParkItemSkill } from '../server/parkCombat.js'
 import { createParkSession, parkView, setParkInput, stepPark } from '../server/parkSession.js'
 import { useUtilityInPark } from '../server/parkSmoke.js'
-import { knifeBlinkOpacity, knifeImpactMs, knifeSkillRange, knifeTeleportBlinkMs, skillHoldMs } from '../shared/combat.js'
+import { animationDuration, knifeBlinkOpacity, knifeImpactMs, knifeSkillRange, knifeTeleportBlinkMs, pistolShotAt,
+  skillHoldMs, spearFlightMs, spearSlowMs } from '../shared/combat.js'
 import { batItem, blowgunItem, flashbangItem, inventory, knifeItem, pistolItem, rockItem, smokeItem, spearItem,
   tearGasItem } from '../shared/inventory.js'
-import { metersToMapPixels, walkSpeed } from '../shared/park.js'
+import { colors, metersToMapPixels, walkSpeed } from '../shared/park.js'
 import { flashbangBlindMs, flashbangRadius, flashbangSpriteMs, smokeDurationMs, utilitySizes } from '../shared/smoke.js'
 
 function match(inventory, mode = 'Hitman', count = 4, perks = []) {
@@ -230,7 +232,59 @@ test('ranged weapons start the catalog cooldown or the Extra Ammo override on us
       const [{ hitAt }] = game.projectiles
       advanceParkCombat(game, hitAt)
       if (item === pistolItem) assert.equal(victim.life, 'dying')
-      if (item === spearItem) assert.equal(victim.spearSlowUntil, hitAt + 15_000)
     }
   }
+})
+
+test('Pistol starts its trace at the muzzle flash and shares its death impact with other viewers only', () => {
+  for (const color of colors) {
+    const { muzzle, durations } = atlases[`${color}-pistol`]
+    assert.ok(muzzle[0] > 0 && muzzle[1] < 0)
+    assert.equal(pistolShotAt(color), durations.slice(0, 5).reduce((sum, duration) => sum + duration, 0))
+  }
+  const { game, actors: [shooter, victim, observer] } = match([null, pistolItem, null, null])
+  victim.x += 100
+  assert.equal(attackInPark(game, shooter.id, victim.id, 100), undefined)
+  assert.equal(shooter.pose, 'pistol')
+  const [shot] = game.projectiles
+  assert.equal(shot.startedAt, 100 + pistolShotAt(shooter.color))
+  assert.deepEqual(parkView(game, observer.id, shot.startedAt).blowgunTraces[0], {
+    itemId: pistolItem, shooterColor: shooter.color, from: shot.from, to: shot.to,
+    startedAt: shot.startedAt, hitAt: shot.hitAt,
+  })
+  advanceParkCombat(game, shot.hitAt - 1)
+  assert.equal(victim.life, 'alive')
+  advanceParkCombat(game, shot.hitAt)
+  const model = (viewer, at) => parkView(game, viewer.id, at).actors.find(({ id }) => id === victim.id)
+  assert.equal(model(shooter, shot.hitAt).pose, 'death')
+  assert.equal(model(shooter, shot.hitAt).pistolImpactAt, shot.hitAt)
+  assert.equal(model(observer, shot.hitAt).pistolImpactAt, shot.hitAt)
+  assert.equal(model(victim, shot.hitAt).pistolImpactAt, undefined)
+  assert.equal(model(observer, shot.hitAt + animationDuration(victim.color, 'death')).pistolImpactAt, undefined)
+})
+
+test('Throwing Spear plays the throw and 20ms flight frames, then completes head-hit before slowing movement', () => {
+  assert.ok(atlases['spear-projectile'].durations.every((duration) => duration === 20))
+  const { game, actors: [thrower, victim] } = match([null, spearItem, null, null])
+  victim.x += 100
+  assert.equal(attackInPark(game, thrower.id, victim.id, 100), undefined)
+  assert.equal(thrower.pose, 'throw')
+  const [shot] = game.projectiles
+  const view = parkView(game, thrower.id, shot.startedAt)
+  assert.equal(shot.hitAt - shot.startedAt, spearFlightMs)
+  assert.equal(view.blowgunTraces.length, 0)
+  assert.equal(view.spearThrows[0].hitAt, shot.hitAt)
+  advanceParkCombat(game, shot.hitAt)
+  const endsAt = shot.hitAt + animationDuration(victim.color, 'head-hit')
+  const model = (now) => parkView(game, victim.id, now).actors.find(({ id }) => id === victim.id)
+  assert.deepEqual(model(shot.hitAt).spearImpact, { startedAt: shot.hitAt, endsAt, facing: victim.facing })
+  advanceParkCombat(game, endsAt - 1)
+  assert.equal(victim.spearSlowUntil, undefined)
+  advanceParkCombat(game, endsAt)
+  assert.equal(model(endsAt).spearImpact, undefined)
+  assert.equal(victim.spearSlowUntil, endsAt + spearSlowMs)
+  const x = victim.x
+  setParkInput(victim, { x: 1, y: 0, sprint: false }, endsAt)
+  stepPark(game, 100, endsAt)
+  assert.ok(Math.abs(victim.x - x - walkSpeed * 0.2 / 10) < 0.0001)
 })

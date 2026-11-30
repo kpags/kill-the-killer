@@ -1,9 +1,9 @@
 import { areas, constrain, randomGroundPoint } from '../shared/park.js'
 import { animationDuration, blowgunFlightMs, blowgunItem, canKnifeTeleport,
   blowgunTraceFadeMs, blowgunWindupMs, combatCueFadeMs, combatFeedbackDuration, deathFadeMs, equippedAttackRange, inAttackRange, isLiving,
-  isRockStunned, isSurvivalContender, knifeSkillRange, knifeTeleportBlinkMs, meleeSkillEffectMs, npcPenaltyMs, penaltyNoticeLimit, poisonMs,
+  isRockStunned, isSurvivalContender, knifeSkillRange, knifeTeleportBlinkMs, meleeSkillEffectMs, npcPenaltyMs, penaltyNoticeLimit, pistolShotAt, poisonMs,
   respawnDelayMs, rockFlightMs, rockItem, rockWindupMs,
-  skillHoldMs, spearSlowMs, stunMs, targetSearchMs, victimCueEndsAt } from '../shared/combat.js'
+  skillHoldMs, spearFlightMs, spearSlowMs, stunMs, targetSearchMs, victimCueEndsAt } from '../shared/combat.js'
 import { adjustProfile, profileBarSize, profileKillAward } from '../shared/profile.js'
 import { queueNpcPanic } from './parkNpcs.js'
 import { finishHitmanMatch, resolveLastManStanding, resolveParkDeparture } from './parkMatch.js'
@@ -142,6 +142,7 @@ function killModel(game, victim, { actor, isTarget, killerName, killerColor, cov
   const respawnAt = hitman ? now + respawnDelayMs : temporaryGasDeath ? now + tearGasAccidentalRespawnMs : null
   if (!isNpc && hitman) victim.deaths++
   victim.poison = null
+  victim.spearImpact = null
   victim.skillActivation = null
   victim.knifeTeleport = null
   victim.teleportBlinkAt = undefined
@@ -150,6 +151,7 @@ function killModel(game, victim, { actor, isTarget, killerName, killerColor, cov
   victim.gluttonyUntil = 0
   Object.assign(victim, {
     life: 'dying',
+    pistolImpactAt: itemId === pistolItem ? now : undefined,
     vanishesAt: victim.combat.endsAt + deathFadeMs,
     respawnAt: isNpc ? null : respawnAt,
     victimCue: !isNpc && !victim.isBot && (isTarget || gas) ? {
@@ -196,15 +198,17 @@ function fireProjectile(game, actor, victim, isTarget, now) {
   const throwing = throwingRock || itemId === spearItem
   const ranged = inventoryCategory(itemId) === 'range'
   const covert = ranged && actor.mode === 'hide' && actor.assassinReady
-  const startedAt = now + (throwing ? rockWindupMs : blowgunWindupMs)
-  const pose = throwing ? 'throw' : 'blowgun'
+  const windup = throwing ? rockWindupMs : itemId === pistolItem ? pistolShotAt(actor.color) : blowgunWindupMs
+  const flight = itemId === spearItem ? spearFlightMs : throwingRock ? rockFlightMs : blowgunFlightMs
+  const startedAt = now + windup
+  const pose = throwing ? 'throw' : itemId === pistolItem ? 'pistol' : 'blowgun'
   actor.facing = Math.sign(victim.x - actor.x) || actor.facing
   game.projectiles.push({
     itemId, area: actor.area, attackerId: actor.id, killerName: actor.name, killerColor: actor.color, isTarget,
     victimId: victim.id, generation: victim.generation ?? 0,
     covert,
     from: { x: actor.x, y: actor.y, facing: actor.facing }, to: { x: victim.x, y: victim.y },
-    startedAt, hitAt: startedAt + (throwing ? rockFlightMs : blowgunFlightMs),
+    startedAt, hitAt: startedAt + flight,
   })
   const extraAmmo = ranged && hasPerk(actor, 'extra_ammo') && game.random() < 0.25
   const cooldown = extraAmmo ? 3000 : itemCooldownMs[itemId]
@@ -267,10 +271,17 @@ function stunWithRock(game, shot, victim) {
   queueParkSound(game, victim.area, 'full-stun')
 }
 
+function finishSpearImpact(actor, now) {
+  if (actor.spearImpact?.endsAt <= now) {
+    actor.spearSlowUntil = Math.max(actor.spearSlowUntil ?? 0, actor.spearImpact.endsAt + spearSlowMs)
+    actor.spearImpact = null
+  }
+}
+
 function advanceProjectiles(game, now) {
   game.projectiles = game.projectiles.filter((shot) => {
     const { itemId, hitAt } = shot
-    const keepUntil = hitAt + (itemId === rockItem ? 0 : blowgunTraceFadeMs)
+    const keepUntil = hitAt + ([rockItem, spearItem].includes(itemId) ? 0 : blowgunTraceFadeMs)
     if (shot.resolved) return now < keepUntil
     const victim = game.players.get(shot.victimId) ?? game.npcs.get(shot.victimId)
     const targetInArea = isLiving(victim) && victim.area === shot.area && (victim.generation ?? 0) === shot.generation
@@ -281,7 +292,8 @@ function advanceProjectiles(game, now) {
         || dodgeAttack(game, victim, shot.attackerId, hitAt)) return now < keepUntil
       if (itemId === rockItem) stunWithRock(game, shot, victim)
       else if (itemId === spearItem) {
-        victim.spearSlowUntil = Math.max(victim.spearSlowUntil ?? 0, hitAt + spearSlowMs)
+        finishSpearImpact(victim, hitAt)
+        victim.spearImpact = { startedAt: hitAt, endsAt: hitAt + animationDuration(victim.color, 'head-hit'), facing: victim.facing }
       } else if (itemId === pistolItem) {
         const actor = game.players.get(shot.attackerId)
         if (shot.isTarget || game.npcs.has(victim.id)) killModel(game, victim, { ...shot, actor }, hitAt)
@@ -298,6 +310,7 @@ function advanceProjectiles(game, now) {
   })
 
   const actors = [...game.players.values(), ...game.npcs.values()]
+  for (const actor of actors) if (isLiving(actor)) finishSpearImpact(actor, now)
   const expired = actors.filter((actor) => actor.poison?.endsAt <= now && isLiving(actor))
     .sort((first, second) => first.poison.endsAt - second.poison.endsAt)
   for (const victim of expired) {
@@ -434,7 +447,8 @@ function respawn(game, actor, now) {
     vanishesAt: null, respawnAt: null, respawnedAt: now, stamina: 100, profile: profileBarSize, profileHideMs: 0,
     recoveryMs: 0, exhausted: false, generation: (actor.generation ?? 0) + 1,
     gluttonyServings: 0, gluttonyUntil: 0, intimidatedUntil: 0, assassinRevealUntil: 0, perkUseUntil: {},
-    fistSpeedUntil: 0, batRevealUntil: 0, spearSlowUntil: 0, flashExposure: null, knifeHits: null, knifeHitAt: undefined,
+    fistSpeedUntil: 0, batRevealUntil: 0, spearSlowUntil: 0, spearImpact: null, pistolImpactAt: undefined,
+    flashExposure: null, knifeHits: null, knifeHitAt: undefined,
   })
   resetXray(actor, now)
 }
