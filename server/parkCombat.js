@@ -112,14 +112,14 @@ function releaseActivity(actor) {
     basketball: null, firingRange: null, input: stopped })
 }
 
-function beginCombat(actor, pose, now, extra = {}) {
+function beginCombat(actor, pose, now, { startedAt = now, endsAt = startedAt + animationDuration(actor.color, pose), ...extra } = {}) {
   cancelPendingSkill(actor, now)
   recordHidingExit(actor, now)
   releaseActivity(actor)
   actor.mode = 'combat'
   actor.gluttonyServings = 0
   actor.pose = pose
-  actor.combat = { startedAt: now, endsAt: now + animationDuration(actor.color, pose), ...extra }
+  actor.combat = { startedAt, endsAt, ...extra }
 }
 
 function finishCombat(actor) {
@@ -154,7 +154,8 @@ function killModel(game, victim, { actor, isTarget, killerName, killerColor, cov
   victim.knifeTeleport = null
   victim.teleportBlinkAt = undefined
   victim.knifeAttackAt = undefined
-  beginCombat(victim, 'death', now)
+  if (itemId !== knifeItem || teleport) victim.knifeImpact = null
+  beginCombat(victim, 'death', now, { startedAt: victim.knifeImpact?.endsAt ?? now })
   victim.gluttonyUntil = 0
   Object.assign(victim, {
     life: 'dying',
@@ -346,8 +347,16 @@ function advanceProjectiles(game, now) {
   }
 }
 
+function completeSkillDisarm(actor, now) {
+  if (actor?.skillActivation?.disarmAt <= now) actor.skillActivation = null
+}
+
 function cancelPendingSkill(actor, now) {
-  if (actor?.skillActivation?.readyAt > now) actor.skillActivation = null
+  completeSkillDisarm(actor, now)
+  const activation = actor?.skillActivation
+  if (!activation) return
+  if (activation.readyAt > now) actor.skillActivation = null
+  else delete activation.disarmAt
 }
 
 export function startParkItemSkill(game, playerId, now) {
@@ -359,7 +368,11 @@ export function startParkItemSkill(game, playerId, now) {
   const itemId = actor.equippedItem
   if (inventory[itemId]?.active_skill?.type !== 'active') return 'This item has no active skill.'
   if (actor.skillReadyAt[itemId] > now) return 'The item skill is recharging.'
-  if (actor.skillActivation?.itemId === itemId) return
+  completeSkillDisarm(actor, now)
+  if (actor.skillActivation?.itemId === itemId) {
+    if (actor.skillActivation.readyAt <= now) actor.skillActivation.disarmAt ??= now + skillHoldMs
+    return
+  }
   actor.skillActivation = { itemId, startedAt: now, readyAt: now + skillHoldMs }
 }
 
@@ -398,6 +411,7 @@ export function attackInPark(game, playerId, actorId, now, itemId, useSkill) {
   const isNpc = game.npcs.has(actorId)
   const isTarget = game.targets.get(actor.id) === victim.id
   const inRange = inAttackRange(actor, victim, range)
+  completeSkillDisarm(actor, now)
   const knifeArmed = itemId === knifeItem && actor.skillActivation?.itemId === itemId && actor.skillActivation.readyAt <= now
     && !(actor.skillReadyAt[itemId] > now)
   const teleport = useSkill === true || (useSkill !== false && knifeArmed)
@@ -438,6 +452,10 @@ export function attackInPark(game, playerId, actorId, now, itemId, useSkill) {
   if (lethal) {
     if (knife) {
       victim.knifeHitAt = now
+      const approach = Math.sign(actor.x - victim.x) || -actor.facing
+      const impactPose = approach === victim.facing ? 'face-hit' : 'head-hit'
+      victim.knifeImpact = { pose: impactPose, facing: victim.facing, startedAt: now,
+        endsAt: now + animationDuration(victim.color, impactPose) }
       const hits = victim.knifeHits ??= new Map()
       const count = (hits.get(actor.id) ?? 0) + 1
       if (count < inventory[itemId].hits_to_kill) {
@@ -470,7 +488,7 @@ function respawn(game, actor, now) {
     recoveryMs: 0, exhausted: false, generation: (actor.generation ?? 0) + 1,
     gluttonyServings: 0, gluttonyUntil: 0, intimidatedUntil: 0, assassinRevealUntil: 0, perkUseUntil: {},
     fistSpeedUntil: 0, batRevealUntil: 0, spearSlowUntil: 0, spearImpact: null, pistolImpactAt: undefined,
-    flashExposure: null, knifeHits: null, knifeHitAt: undefined,
+    flashExposure: null, knifeHits: null, knifeHitAt: undefined, knifeImpact: null,
   })
   resetXray(actor, now)
 }
@@ -534,6 +552,7 @@ export function advanceParkCombat(game, now) {
   }
   const respawned = []
   for (const actor of [...game.players.values(), ...game.npcs.values()]) {
+    completeSkillDisarm(actor, now)
     const waitingToSpectate = actor.respawnAt === null
       && actor.victimCue?.kind === 'killed' && now < victimCueEndsAt(actor.victimCue)
     if (actor.life === 'dying' && now >= actor.vanishesAt && !waitingToSpectate) {

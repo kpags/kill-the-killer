@@ -621,7 +621,7 @@ export function parkView(game, playerId, now) {
     hidingCooldownMs: Math.max(0, Math.ceil(actor.hideReadyAt - now)),
     actors: actors.map(({ id, color, area: actorArea, x, y, facing, pose, mode, animationOffset, actionStartedAt,
       life, combat, vanishesAt, generation, poison, spearImpact, pistolImpactAt, rockStunnedUntil, helmetReaction,
-      knifeAttackAt, knifeHitAt, teleportBlinkAt,
+      knifeAttackAt, knifeHitAt, knifeImpact, teleportBlinkAt,
       penaltyUntil: modelPenaltyUntil, assassinRevealUntil }) => ({
       id, color, area: actorArea, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10,
       facing, pose, hidden: mode === 'hide', animationOffset, life: life ?? 'alive',
@@ -637,6 +637,7 @@ export function parkView(game, playerId, now) {
       ...(helmetReaction?.endsAt > now && isLiving({ life }) ? { helmetReaction } : {}),
       ...(now - knifeAttackAt < knifeImpactMs && { knifeAttackAt }),
       ...(now - knifeHitAt < knifeImpactMs && { knifeHitAt }),
+      ...(knifeImpact?.endsAt > now && { knifeImpact }),
       ...(now - teleportBlinkAt < knifeTeleportBlinkMs && { teleportBlinkAt }),
       ...(rockStunnedUntil > now && (!life || life === 'alive') ? {
         pose: 'stun', groundPose: pose, combat: { startedAt: rockStunnedUntil - stunMs, endsAt: rockStunnedUntil }, oneShot: undefined,

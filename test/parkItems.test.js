@@ -236,6 +236,54 @@ test('Butterfly Knife needs two normal hits and only teleports after its active 
   assert.match(startParkItemSkill(game, owner.id, armedAt + 500), /recharging/)
 })
 
+test('a second full hold disarms an active item skill without starting cooldown', () => {
+  const { game, actors: [owner, victim] } = match([knifeItem, blowgunItem, null, null])
+  const itemReadyAt = 5000
+  const armedAt = itemReadyAt + skillHoldMs
+  assert.equal(startParkItemSkill(game, owner.id, itemReadyAt), undefined)
+  stopParkItemSkill(game, owner.id, armedAt)
+
+  const disarmStart = armedAt + 20
+  assert.equal(startParkItemSkill(game, owner.id, disarmStart), undefined)
+  assert.equal(parkView(game, owner.id, disarmStart).skillActivation.disarmAt, disarmStart + skillHoldMs)
+  const earlyRelease = disarmStart + skillHoldMs - 1
+  stopParkItemSkill(game, owner.id, earlyRelease)
+  assert.equal(parkView(game, owner.id, earlyRelease).skillActivation.disarmAt, undefined)
+  assert.equal(owner.skillActivation.readyAt, armedAt)
+
+  assert.equal(startParkItemSkill(game, owner.id, earlyRelease + 1), undefined)
+  const disarmedAt = earlyRelease + 1 + skillHoldMs
+  advanceParkCombat(game, disarmedAt - 1)
+  assert.equal(owner.skillActivation.disarmAt, disarmedAt)
+  advanceParkCombat(game, disarmedAt)
+  assert.equal(parkView(game, owner.id, disarmedAt).skillActivation, undefined)
+  assert.equal(owner.skillReadyAt[knifeItem], itemReadyAt)
+  victim.x = owner.x + 50
+  assert.match(attackInPark(game, owner.id, victim.id, disarmedAt), /within 12 pixels/)
+  assert.equal(startParkItemSkill(game, owner.id, disarmedAt), undefined)
+  assert.equal(owner.skillActivation.readyAt, disarmedAt + skillHoldMs)
+})
+
+test('landed normal knife stabs use a facing-specific reaction before the finishing death animation', () => {
+  for (const [facing, pose] of [[-1, 'face-hit'], [1, 'head-hit']]) {
+    const { game, actors: [owner, victim] } = match([knifeItem, null, null, null])
+    victim.x += 8
+    victim.facing = facing
+    const model = (now) => parkView(game, owner.id, now).actors.find(({ id }) => id === victim.id)
+    const hitDuration = animationDuration(victim.color, pose)
+    assert.equal(attackInPark(game, owner.id, victim.id, 0), undefined)
+    assert.deepEqual(model(0).knifeImpact, { pose, facing, startedAt: 0, endsAt: hitDuration })
+    assert.equal(model(hitDuration).knifeImpact, undefined)
+    assert.equal(victim.life, 'alive')
+    advanceParkCombat(game, 700)
+    assert.equal(attackInPark(game, owner.id, victim.id, 700), undefined)
+    assert.equal(victim.life, 'dying')
+    assert.deepEqual(model(700).knifeImpact, { pose, facing, startedAt: 700, endsAt: 700 + hitDuration })
+    assert.equal(victim.combat.startedAt, 700 + hitDuration)
+    assert.equal(model(700 + hitDuration).knifeImpact, undefined)
+  }
+})
+
 test('armed knife attacks can hit moving NPCs and unassigned players with either control path', () => {
   for (const isNpc of [true, false]) {
     const { game, actors: [owner, assigned, other] } = match([knifeItem, null, null, null])
@@ -317,6 +365,8 @@ test('close-range stuns use the punch animation and shared sounds for every mele
       assert.equal(victim.pose, 'pre-stun')
       assert.equal(owner.knifeAttackAt, undefined)
       assert.equal(victim.knifeHitAt, undefined)
+      assert.equal(victim.knifeImpact, undefined)
+      assert.equal(victim.knifeHits, undefined)
       const sounds = () => game.soundEvents.get(owner.area).map(({ kind }) => kind)
       const startStun = impact + animationDuration(victim.color, 'pre-stun')
       advanceParkCombat(game, startStun - 1)

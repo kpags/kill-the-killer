@@ -534,9 +534,12 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       const previous = visible.get(actor.id)
       const groundPose = actor.groundPose ?? actor.pose
       const poseTime = previous?.groundPose === groundPose ? previous.poseTime : time - (actor.animationOffset ?? 0)
+      const knifeReacting = actor.knifeImpact?.endsAt > serverNow && !['pre-stun', 'stun'].includes(actor.pose)
       const spearReacting = actor.spearImpact?.endsAt > serverNow
-      const impactAge = serverNow - (spearReacting ? actor.spearImpact.startedAt : actor.poisonedAt)
-      const impactPose = spearReacting ? 'head-hit' : actor.poisonImpact?.pose ?? 'head-hit'
+      const impact = knifeReacting ? actor.knifeImpact
+        : spearReacting ? actor.spearImpact : { ...actor.poisonImpact, startedAt: actor.poisonedAt }
+      const impactAge = serverNow - impact.startedAt
+      const impactPose = impact.pose ?? 'head-hit'
       const impactAtlas = art[`${actor.color}-${impactPose}`]
       const reacting = impactAge >= 0 && impactAge < impactAtlas.duration
       const helmetReacting = !actor.combat && actor.helmetReaction?.endsAt > serverNow
@@ -555,7 +558,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         && !previous.combat && !actor.combat && previous.generation === actor.generation
       return {
         ...actor,
-        facing: reacting ? (spearReacting ? actor.spearImpact.facing : actor.poisonImpact?.facing) ?? actor.facing : actor.facing,
+        facing: reacting ? impact.facing ?? actor.facing : actor.facing,
         pose,
         groundPose,
         poseTime,
