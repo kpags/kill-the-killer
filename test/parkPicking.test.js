@@ -41,16 +41,27 @@ test('picking respects opaque pixels, mirrored/scaled sprites and authoritative 
   assert.equal(pickModel([actor], local, { x: 104, y: 274 }, 0.5, mask), null)
 })
 
-test('knife aiming can select a distant visible model and ignores close models in ineligible poses', () => {
+test('knife aiming can select a moving model at skill range and skips unavailable models', () => {
   const local = { id: 'self', area: 0, x: 100, y: 290, life: 'alive', facing: 1 }
-  const actor = { ...local, id: 'npc', x: 215, pose: 'idle' }
-  const pickAim = (point, alphaAt = () => 255) => pickModel([actor], local, point, 1, alphaAt, null, 12, undefined, true)
+  const actor = { ...local, id: 'npc', x: 215, pose: 'walk' }
+  const pickAim = (point, alphaAt = () => 255) => pickModel([actor], local, point, 1, alphaAt, null, 12, true)
+  assert.equal(pickModel([actor], local, { x: 215, y: 230 }, 1, () => 255, null, 12), null)
   assert.equal(pickAim({ x: 215, y: 230 }), 'npc')
   assert.equal(pickAim({ x: 215, y: 230 }, () => 0), null)
   assert.equal(pickAim({ x: 60, y: 230 }), null)
-  actor.x = 109
-  actor.pose = 'walk'
-  assert.equal(pickAim({ x: 109, y: 230 }), null)
+  actor.groundX = local.x + 1000
+  assert.equal(pickAim({ x: 215, y: 230 }), 'npc')
+  actor.groundX += 0.01
+  assert.equal(pickAim({ x: 215, y: 230 }), null)
+  delete actor.groundX
+  actor.area = 1
+  assert.equal(pickAim({ x: 215, y: 230 }), null)
+  actor.area = 0
+  actor.hidden = true
+  assert.equal(pickAim({ x: 215, y: 230 }), null)
+  actor.hidden = false
+  actor.life = 'dying'
+  assert.equal(pickAim({ x: 215, y: 230 }), null)
 })
 
 test('the frontmost opaque model blocks picking through it, including the local model', () => {

@@ -213,8 +213,6 @@ test('Butterfly Knife needs two normal hits and only teleports after its active 
   assert.equal(equipParkItem(game, owner.id, blowgunItem, armedAt), undefined)
   assert.equal(equipParkItem(game, owner.id, knifeItem, armedAt), undefined)
   farTarget.pose = 'walk'
-  assert.match(attackInPark(game, owner.id, farTarget.id, armedAt), /within 12 pixels/)
-  farTarget.pose = 'idle'
   const origin = owner.x
   game.soundEvents.clear()
   assert.equal(attackInPark(game, owner.id, farTarget.id, armedAt), undefined)
@@ -238,7 +236,7 @@ test('Butterfly Knife needs two normal hits and only teleports after its active 
   assert.match(startParkItemSkill(game, owner.id, armedAt + 500), /recharging/)
 })
 
-test('aimed knife skills can hit NPCs and unassigned players while the cooldown leaves normal stabs available', () => {
+test('armed knife attacks can hit moving NPCs and unassigned players with either control path', () => {
   for (const isNpc of [true, false]) {
     const { game, actors: [owner, assigned, other] } = match([knifeItem, null, null, null])
     const victim = isNpc ? { ...other, id: 'npc' } : other
@@ -247,10 +245,10 @@ test('aimed knife skills can hit NPCs and unassigned players while the cooldown 
     assert.equal(startParkItemSkill(game, owner.id, 5000), undefined)
     victim.x = owner.x + 120
     assert.match(attackInPark(game, owner.id, victim.id, armedAt - 1, knifeItem, true), /armed Butterfly Knife/)
-    victim.pose = 'walk'
-    assert.match(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, true), /standing or seated/)
-    victim.pose = 'idle'
-    assert.equal(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, true), undefined)
+    victim.pose = isNpc ? 'walk' : 'sprint'
+    assert.match(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, false), /within 12 pixels/)
+    assert.equal(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, isNpc ? true : undefined), undefined)
+    victim.x += 5
     advanceParkCombat(game, armedAt + knifeTeleportBlinkMs)
     assert.equal(victim.life, 'dying')
     assert.equal(owner.kills, 0)
@@ -264,6 +262,68 @@ test('aimed knife skills can hit NPCs and unassigned players while the cooldown 
       assert.equal(attackInPark(game, owner.id, assigned.id, nextAttack, knifeItem, false), undefined)
       assert.equal(assigned.knifeHits.get(owner.id), 1)
       assert.equal(owner.skillReadyAt[knifeItem], armedAt + inventory[knifeItem].active_skill.cooldown_in_seconds * 1000)
+    }
+  }
+})
+
+test('Butterfly Knife teleport accepts the exact map range and rejects unavailable models', () => {
+  const { game, actors: [owner, victim] } = match([knifeItem, null, null, null])
+  const armedAt = 5000 + skillHoldMs
+  assert.equal(startParkItemSkill(game, owner.id, 5000), undefined)
+  Object.assign(victim, { x: owner.x + 600, y: owner.y + 800.01 })
+  assert.match(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, true), /within 10 meters/)
+  victim.y = owner.y + 800
+  victim.area = 1
+  assert.match(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, true), /unavailable/)
+  victim.area = owner.area
+  victim.mode = 'hide'
+  assert.match(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, true), /unavailable/)
+  victim.mode = 'free'
+  victim.life = 'dying'
+  assert.match(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, true), /unavailable/)
+  assert.equal(owner.skillReadyAt[knifeItem], 5000)
+  assert.equal(owner.skillActivation.readyAt, armedAt)
+  victim.life = 'alive'
+  assert.equal(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, true), undefined)
+  assert.equal(owner.knifeTeleport.victim, victim)
+})
+
+test('Butterfly Knife revalidates the target when the teleport arrives', () => {
+  for (const changes of [{ area: 1 }, { mode: 'hide' }, { x: 150 + knifeSkillRange + 1 }, { life: 'respawning' }]) {
+    const { game, actors: [owner, victim] } = match([knifeItem, null, null, null])
+    const armedAt = 5000 + skillHoldMs
+    victim.x += 120
+    const origin = owner.x
+    assert.equal(startParkItemSkill(game, owner.id, 5000), undefined)
+    assert.equal(attackInPark(game, owner.id, victim.id, armedAt, knifeItem, true), undefined)
+    Object.assign(victim, changes)
+    advanceParkCombat(game, armedAt + knifeTeleportBlinkMs)
+    assert.equal(owner.x, origin)
+    assert.equal(owner.knifeTeleport, null)
+    assert.equal(owner.combatFeedback.at(-1).text, 'Target moved out of reach')
+    assert.ok(owner.skillReadyAt[knifeItem] > armedAt)
+  }
+})
+
+test('close-range stuns use the punch animation and shared sounds for every melee weapon', () => {
+  const impact = 6000
+  for (const item of ['fist', knifeItem, batItem]) {
+    for (const defensive of [false, true]) {
+      const { game, actors: [owner, , unrelated, killer] } = match([item, null, null, null])
+      const victim = defensive ? killer : unrelated
+      victim.x += 8
+      assert.equal(attackInPark(game, owner.id, victim.id, impact), undefined)
+      assert.equal(owner.pose, 'punch')
+      assert.equal(victim.pose, 'pre-stun')
+      assert.equal(owner.knifeAttackAt, undefined)
+      assert.equal(victim.knifeHitAt, undefined)
+      const sounds = () => game.soundEvents.get(owner.area).map(({ kind }) => kind)
+      const startStun = impact + animationDuration(victim.color, 'pre-stun')
+      advanceParkCombat(game, startStun - 1)
+      assert.deepEqual(sounds(), defensive ? ['pre-stun'] : ['pre-stun', 'quick-stun'])
+      advanceParkCombat(game, startStun)
+      assert.deepEqual(sounds(), defensive ? ['pre-stun', 'full-stun'] : ['pre-stun', 'quick-stun'])
+      assert.equal(victim.pose, defensive ? 'stun' : 'idle')
     }
   }
 })

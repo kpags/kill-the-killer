@@ -19,7 +19,7 @@
         "name": "Butterfly Knife",
         "effect": "Short range attack.",
         "active_skill": {
-            "effect": "Teleports to and instantly kills the target as long as it is within 10-meter distance and standing/sitting.",
+            "effect": "Teleports to and instantly kills the target as long as it is within 10-meter distance from the user.",
             "range_in_meters": 10,
             "cooldown_in_seconds": 45,
             "type": "active"

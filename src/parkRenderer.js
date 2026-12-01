@@ -477,7 +477,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
 
   return function draw(state, time, playerId, {
     showPrompt = false, pointer = null, pickAttack = false, gameplayNotice = null, attackRange = 0, meleeTargetId = null,
-    knifeTargetId, aimingKnife = false,
+    aimingKnife = false,
   }) {
     const area = areas[state.area]
     const modelScale = atlasScale * area.modelScale
@@ -589,9 +589,9 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     } : null
     const canPick = attackRange > 0 || aimingKnife
     const nextHovered = canPick ? pickModel(actors, local, worldPointer, modelScale, alphaAt,
-      hoveredId ? { id: hoveredId, contains: withinPose } : null, attackRange, knifeTargetId, aimingKnife) : null
+      hoveredId ? { id: hoveredId, contains: withinPose } : null, attackRange, aimingKnife) : null
     const attackId = pickAttack && canPick
-      ? pickModel(actors, local, worldPointer, modelScale, alphaAt, null, attackRange, knifeTargetId, aimingKnife) : null
+      ? pickModel(actors, local, worldPointer, modelScale, alphaAt, null, attackRange, aimingKnife) : null
     if (hoveredId !== nextHovered) {
       hoveredId = nextHovered
       hoverStartedAt = time

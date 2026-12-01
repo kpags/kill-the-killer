@@ -1,7 +1,8 @@
 import { areas, constrain, randomGroundPoint } from '../shared/park.js'
 import { animationDuration, batRevealMs, blowgunFlightMs, blowgunItem, canKnifeTeleport,
   blowgunTraceFadeMs, blowgunWindupMs, combatCueFadeMs, combatFeedbackDuration, deathFadeMs, equippedAttackRange, inAttackRange, isLiving,
-  isRockStunned, isSurvivalContender, knifeSkillRange, knifeTeleportBlinkMs, meleeSkillEffectMs, npcPenaltyMs, penaltyNoticeLimit, pistolShotAt, poisonMs,
+  isRockStunned, isSurvivalContender, knifeSkillMeters, knifeTeleportBlinkMs, meleeSkillEffectMs, npcPenaltyMs,
+  penaltyNoticeLimit, pistolShotAt, poisonMs,
   respawnDelayMs, rockFlightMs, rockItem, rockWindupMs,
   skillHoldMs, spearFlightMs, spearSlowMs, stunMs, targetSearchMs, victimCueEndsAt } from '../shared/combat.js'
 import { adjustProfile, profileBarSize, profileKillAward } from '../shared/profile.js'
@@ -397,10 +398,12 @@ export function attackInPark(game, playerId, actorId, now, itemId, useSkill) {
   const isNpc = game.npcs.has(actorId)
   const isTarget = game.targets.get(actor.id) === victim.id
   const inRange = inAttackRange(actor, victim, range)
-  const teleport = itemId === knifeItem && (useSkill === true || (useSkill !== false && isTarget))
-    && actor.skillActivation?.itemId === itemId && actor.skillActivation.readyAt <= now
-    && !(actor.skillReadyAt[itemId] > now) && canKnifeTeleport(actor, victim)
-  if (useSkill === true && !teleport) return 'The skill needs an armed Butterfly Knife and a standing or seated target within 10 meters.'
+  const knifeArmed = itemId === knifeItem && actor.skillActivation?.itemId === itemId && actor.skillActivation.readyAt <= now
+    && !(actor.skillReadyAt[itemId] > now)
+  const teleport = useSkill === true || (useSkill !== false && knifeArmed)
+  if (teleport && (!knifeArmed || !canKnifeTeleport(actor, victim))) {
+    return `The skill needs an armed Butterfly Knife and a visible target within ${knifeSkillMeters} meters.`
+  }
   if (!inRange && !teleport) return `Move within ${range} pixels of that model.`
   if (inventoryCategory(itemId) === 'range' || itemId === rockItem) {
     if (itemId === blowgunItem && victim.poison) return 'That model is already poisoned.'
@@ -416,25 +419,25 @@ export function attackInPark(game, playerId, actorId, now, itemId, useSkill) {
     actor.skillActivation = null
     rechargeItemSkill(actor, itemId, now)
     const arrivesAt = now + knifeTeleportBlinkMs
-    actor.knifeTeleport = { victim, generation: victim.generation, arrivesAt, requireAssignedTarget: useSkill !== true }
+    actor.knifeTeleport = { victim, generation: victim.generation, arrivesAt }
     actor.teleportBlinkAt = now
     beginCombat(actor, 'idle', now, { endsAt: arrivesAt })
     return
   }
   const knife = itemId === knifeItem
   const bat = itemId === batItem
-  const pose = knife ? 'stab' : bat ? 'bat-swing' : lethal ? 'kill' : 'punch'
+  const pose = !lethal ? 'punch' : knife ? 'stab' : bat ? 'bat-swing' : 'kill'
   beginCombat(actor, pose, now)
-  if (knife) {
+  if (lethal && knife) {
     actor.knifeAttackAt = now
     queueParkSound(game, actor.area, 'butterfly-knife-used')
   }
-  if (bat) queueParkSound(game, actor.area, 'spiked-bat-used')
+  if (lethal && bat) queueParkSound(game, actor.area, 'spiked-bat-used')
   if (!inAttackRange(actor, victim, equippedAttackRange(itemId, actor.area))) flashPerk(actor, 'gomu_gomu', now)
   if (dodgeAttack(game, victim, actor.id, now)) return
-  if (knife) victim.knifeHitAt = now
   if (lethal) {
     if (knife) {
+      victim.knifeHitAt = now
       const hits = victim.knifeHits ??= new Map()
       const count = (hits.get(actor.id) ?? 0) + 1
       if (count < inventory[itemId].hits_to_kill) {
@@ -478,12 +481,11 @@ function advanceKnifeTeleports(game, now) {
   for (const actor of arriving) {
     if (game.result) break
     if (!actor.knifeTeleport) continue
-    const { victim, generation, arrivesAt, requireAssignedTarget } = actor.knifeTeleport
+    const { victim, generation, arrivesAt } = actor.knifeTeleport
     actor.knifeTeleport = null
     const currentVictim = game.players.get(victim.id) ?? game.npcs.get(victim.id)
     const isTarget = game.targets.get(actor.id) === victim.id
-    if (currentVictim !== victim || !isLiving(victim) || victim.generation !== generation || victim.mode === 'hide'
-      || (requireAssignedTarget && !isTarget) || !inAttackRange(actor, victim, knifeSkillRange)) {
+    if (currentVictim !== victim || victim.generation !== generation || !canKnifeTeleport(actor, victim)) {
       addCombatFeedback(actor, 'information', 'Target moved out of reach', arrivesAt)
       continue
     }

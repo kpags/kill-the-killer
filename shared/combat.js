@@ -15,7 +15,8 @@ export const rockWindupMs = 200
 export const rockFlightMs = 270
 export const rockSize = 30
 export const spearFlightMs = atlases['spear-projectile'].durations.reduce((sum, duration) => sum + duration, 0)
-export const knifeSkillRange = metersToMapPixels(inventory[knifeItem].active_skill.range_in_meters)
+export const knifeSkillMeters = inventory[knifeItem].active_skill.range_in_meters
+export const knifeSkillRange = metersToMapPixels(knifeSkillMeters)
 export const knifeImpactMs = 500
 export const knifeTeleportBlinkMs = 140
 export const skillHoldMs = 700
@@ -106,7 +107,8 @@ export function equippedAttackRange(item, area, perks) {
 }
 
 export function canKnifeTeleport(attacker, target) {
-  return (target.pose === 'idle' || target.pose === 'sit') && inAttackRange(attacker, target, knifeSkillRange)
+  return isLiving(attacker) && isLiving(target) && target.id !== attacker.id
+    && !target.hidden && target.mode !== 'hide' && inAttackRange(attacker, target, knifeSkillRange)
 }
 
 export function movementItemFactor(actor, now) {

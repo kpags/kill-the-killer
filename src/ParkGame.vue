@@ -99,11 +99,14 @@ const chargingItem = computed(() => props.state?.skillActivation?.itemId)
 const equippedSkillProgress = computed(() => chargingItem.value === equippedItem.value ? skillProgress.value : 0)
 const skillArmed = computed(() => equippedSkillProgress.value === 1)
 const skillOutlineStyle = computed(() => ({ '--skill-sweep': `${skillProgress.value * 360}deg` }))
-const knifeTargetId = computed(() => equippedItem.value === knifeItem && skillArmed.value
-  ? props.state?.targetId : undefined)
+const knifeSkillArmed = computed(() => equippedItem.value === knifeItem && skillArmed.value)
 let skillHoldSource = null
 let touchAttackPointer = null
-const touchAttackPoint = ref(null)
+let knifeAimPointer = null
+let knifeAimFrameAt = null
+const knifeAimStick = ref({ x: 0, y: 0 })
+const knifeAimPoint = ref(null)
+const knifeReticleRadius = 8
 const itemsDisabled = computed(() => props.state?.penaltyUntil != null)
 const victimCueArt = { killed: killedCueArt, stunned: stunnedCueArt }
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -190,8 +193,8 @@ const canAttack = computed(() => canAct.value && artReady.value && !props.screen
   && equippedItem.value && (deployingUtility.value || !props.state?.flashExposure?.length))
 const hasActiveItemSkill = computed(() => inventory[equippedItem.value]?.active_skill?.type === 'active')
 const canChargeSkill = computed(() => canAttack.value && hasActiveItemSkill.value && !skillCooldownSweeps[equippedItem.value])
-const aimingTouchSkill = computed(() => Boolean(touchAttackPoint.value) && touchMelee.value
-  && equippedItem.value === knifeItem && skillArmed.value && canAttack.value && !props.state?.smokeObscured)
+const aimingTouchSkill = computed(() => touchMelee.value && knifeSkillArmed.value
+  && canAttack.value && !props.state?.smokeObscured)
 const meleeTargetId = computed(() => {
   if (!touchMelee.value || !canAttack.value || props.state.smokeObscured) return null
   const { actors } = props.state
@@ -261,6 +264,7 @@ function release() {
   hoveredActorId = null
   releaseMovement()
   clearTouchAttack()
+  clearKnifeAim()
   endSkillHold()
 }
 
@@ -476,12 +480,13 @@ function attack(event) {
     performAttack()
     return
   }
-  if (!currentAttackRange.value || props.state.smokeObscured) return
+  const useSkill = knifeSkillArmed.value
+  if ((!currentAttackRange.value && !useSkill) || props.state.smokeObscured) return
   pointer = pointAt(event)
   const { attackId } = draw(props.state, performance.now(), props.playerId, {
-    pointer, pickAttack: true, attackRange: currentAttackRange.value, knifeTargetId: knifeTargetId.value,
+    pointer, pickAttack: true, attackRange: currentAttackRange.value, aimingKnife: useSkill,
   })
-  if (attackId) performAttack(attackId)
+  if (attackId) performAttack(attackId, useSkill)
 }
 
 function attackClosest() {
@@ -505,18 +510,11 @@ function startTouchAttack(event) {
   if (event.pointerType !== 'touch' || event.button !== 0 || touchAttackPointer !== null) return
   event.currentTarget.setPointerCapture(event.pointerId)
   touchAttackPointer = event.pointerId
-  moveTouchAttack(event)
   startSkillHold('touch')
-}
-
-function moveTouchAttack(event) {
-  if (event.pointerId !== touchAttackPointer) return
-  touchAttackPoint.value = { clientX: event.clientX, clientY: event.clientY }
 }
 
 function clearTouchAttack() {
   touchAttackPointer = null
-  touchAttackPoint.value = null
   endSkillHold('touch')
 }
 
@@ -526,17 +524,60 @@ function cancelTouchAttack(event) {
 
 function finishTouchAttack(event) {
   if (event.pointerId !== touchAttackPointer) return
-  const overButton = isTouchReleaseInButton(event)
-  const aiming = aimingTouchSkill.value
   clearTouchAttack()
-  if (aiming && !overButton && !activeCommand) {
-    const { attackId } = draw(props.state, performance.now(), props.playerId, {
-      pointer: pointAt(event), pickAttack: true, aimingKnife: true,
-    })
-    if (attackId) performAttack(attackId, true)
-  } else if (!skillArmed.value && overButton) {
-    attackClosest()
+  if (!skillArmed.value && isTouchReleaseInButton(event)) attackClosest()
+}
+
+function startKnifeAim(event) {
+  if (!aimingTouchSkill.value || event.pointerType !== 'touch' || event.button !== 0 || knifeAimPointer !== null) return
+  event.currentTarget.setPointerCapture(event.pointerId)
+  knifeAimPointer = event.pointerId
+  knifeAimFrameAt = performance.now()
+  moveKnifeAim(event)
+}
+
+function moveKnifeAim(event) {
+  if (event.pointerId === knifeAimPointer) knifeAimStick.value = joystickVector(event)
+}
+
+function resetKnifeAimStick() {
+  knifeAimPointer = null
+  knifeAimFrameAt = null
+  knifeAimStick.value = { x: 0, y: 0 }
+}
+
+function clearKnifeAim() {
+  resetKnifeAimStick()
+  knifeAimPoint.value = null
+}
+
+function cancelKnifeAim(event) {
+  if (event.pointerId === knifeAimPointer) resetKnifeAimStick()
+}
+
+function finishKnifeAim(event) {
+  if (event.pointerId !== knifeAimPointer) return
+  resetKnifeAimStick()
+  if (!aimingTouchSkill.value || !knifeAimPoint.value || activeCommand) return
+  const { attackId } = draw(props.state, performance.now(), props.playerId, {
+    pointer: pointAt(knifeAimPoint.value), pickAttack: true, aimingKnife: true,
+  })
+  if (attackId) performAttack(attackId, true)
+}
+
+function updateKnifeAim(now) {
+  const rect = canvas.value.getBoundingClientRect()
+  const point = knifeAimPoint.value ?? { clientX: window.innerWidth / 2, clientY: window.innerHeight / 2 }
+  const { x, y } = knifeAimStick.value
+  const elapsed = Math.min(50, Math.max(0, now - (knifeAimFrameAt ?? now)))
+  knifeAimFrameAt = now
+  const stride = Math.hypot(x, y) < 0.15 ? 0 : rect.width * 0.7 * elapsed / 1000
+  const clientX = Math.min(rect.right - knifeReticleRadius, Math.max(rect.left + knifeReticleRadius, point.clientX + x * stride))
+  const clientY = Math.min(rect.bottom - knifeReticleRadius, Math.max(rect.top + knifeReticleRadius, point.clientY + y * stride))
+  if (!knifeAimPoint.value || clientX !== point.clientX || clientY !== point.clientY) {
+    knifeAimPoint.value = { clientX, clientY }
   }
+  return { x: clientX - rect.left, y: clientY - rect.top }
 }
 
 async function performAttack(actorId, useSkill) {
@@ -668,12 +709,16 @@ function startJoystick(event) {
 
 function moveJoystick(event) {
   if (joystickPointer !== event.pointerId) return
+  joystick.value = joystickVector(event)
+  transmit()
+}
+
+function joystickVector(event) {
   const { left, top, width, height } = event.currentTarget.getBoundingClientRect()
   const x = event.clientX - left - width / 2
   const y = event.clientY - top - height / 2
   const radius = Math.max(width * 0.3, Math.hypot(x, y))
-  joystick.value = { x: x / radius, y: y / radius }
-  transmit()
+  return { x: x / radius, y: y / radius }
 }
 
 function releaseJoystick(event) {
@@ -726,6 +771,7 @@ watch(canAct, (value) => {
 watch(canMove, (value) => { if (!value) releaseMovement() })
 watch(equippedItem, clearTouchAttack)
 watch(() => touchMelee.value && canAttack.value, (available) => { if (!available) clearTouchAttack() })
+watch(aimingTouchSkill, (aiming) => { if (!aiming) clearKnifeAim() })
 watch(() => props.state?.matchEnded, (value) => { if (value) clearHeldControls() })
 watch(() => Boolean(props.state?.result), (showWinner) => {
   if (!showWinner) return
@@ -831,12 +877,11 @@ function render(now) {
       penaltyActive: penalized = false, penaltyStrength: strength = 0 } =
       draw(props.state, now, props.playerId, {
         showPrompt: Boolean(label),
-        pointer: aiming ? pointAt(touchAttackPoint.value) : canAttack.value && !touchMelee.value ? pointer : null,
+        pointer: aiming ? updateKnifeAim(now) : canAttack.value && !touchMelee.value ? pointer : null,
         gameplayNotice: gameplayNotice.value,
         attackRange: currentAttackRange.value,
         meleeTargetId: aiming ? null : meleeTargetId.value,
-        knifeTargetId: knifeTargetId.value,
-        aimingKnife: aiming,
+        aimingKnife: knifeSkillArmed.value,
       })
     const activation = props.state.skillActivation
     skillProgress.value = activation ? Math.max(0, Math.min(1, (serverNow - activation.startedAt) / skillHoldMs)) : 0
@@ -1094,6 +1139,12 @@ defineExpose({ readState })
       </svg>
       <canvas ref="canvas" tabindex="0" :aria-label="'Park · ' + (area?.name ?? 'loading')"
         @pointermove="hover" @pointerleave="clearHover" @pointercancel="clearHover" @click="attack" />
+      <div v-if="aimingTouchSkill" class="park-knife-joystick" role="group" aria-label="Butterfly Knife aiming joystick"
+        @pointerdown.prevent="startKnifeAim" @pointermove="moveKnifeAim" @pointerup="finishKnifeAim"
+        @pointercancel="cancelKnifeAim" @lostpointercapture="cancelKnifeAim">
+        <span class="park-joystick-thumb" aria-hidden="true"
+          :style="{ '--joystick-x': `${knifeAimStick.x * 30}%`, '--joystick-y': `${knifeAimStick.y * 30}%` }"></span>
+      </div>
       <div v-if="intimidated" class="park-intimidation">
         <strong class="park-intimidation-message" role="status">Intimidated</strong>
       </div>
@@ -1225,9 +1276,9 @@ defineExpose({ readState })
         </button>
         <button v-if="touchMelee" type="button" class="glass-button park-button park-touch-button park-touch-attack"
           aria-label="Attack closest model"
-          :aria-description="hasActiveItemSkill ? 'Hold to arm the skill, drag to aim, and release on a model' : undefined"
+          :aria-description="hasActiveItemSkill ? 'Hold to arm the skill, then use the upper-right aiming joystick' : undefined"
           :disabled="!meleeTargetId && !canChargeSkill"
-          @pointerdown="startTouchAttack" @pointermove="moveTouchAttack"
+          @pointerdown="startTouchAttack"
           @pointerup="finishTouchAttack" @pointercancel="cancelTouchAttack" @lostpointercapture="cancelTouchAttack"
           @click="$event.pointerType !== 'touch' && attackClosest()">
           <img class="park-touch-icon" :src="attackIcon" alt="" draggable="false" />
@@ -1246,8 +1297,8 @@ defineExpose({ readState })
         </button>
       </div>
     </footer>
-    <div v-if="aimingTouchSkill" class="park-skill-reticle" aria-hidden="true"
-      :style="{ left: `${touchAttackPoint.clientX}px`, top: `${touchAttackPoint.clientY}px` }"></div>
+    <div v-if="aimingTouchSkill && knifeAimPoint" class="park-skill-reticle" aria-hidden="true"
+      :style="{ left: `${knifeAimPoint.clientX}px`, top: `${knifeAimPoint.clientY}px` }"></div>
     <div v-if="slotTooltip && !state?.result" class="park-slot-tooltip" role="tooltip"
       :style="{ '--slot-tooltip-x': `${slotTooltip.x}px`, [slotTooltip.edge]: `${slotTooltip.offset}px` }">
       <strong>{{ slotTooltip.name }}</strong>
@@ -1756,13 +1807,12 @@ defineExpose({ readState })
 .park-skill-reticle {
   position: fixed;
   z-index: 3;
+  box-sizing: border-box;
   width: 16px;
   height: 16px;
   transform: translate(-50%, -50%);
   border: 2px solid #fff;
   border-radius: 50%;
-  background: #ffffff24;
-  box-shadow: 0 0 8px 2px #ffffffe6, inset 0 0 4px #fffc;
   pointer-events: none;
 }
 
@@ -2569,19 +2619,32 @@ defineExpose({ readState })
     pointer-events: none;
   }
 
-  .park-joystick {
-    grid-area: joystick;
-    position: relative;
+  .park-joystick,
+  .park-knife-joystick {
     display: block;
-    justify-self: start;
-    width: calc(2 * var(--park-touch-size) + 9px);
     aspect-ratio: 1;
-    margin-bottom: var(--park-control-inset);
     border: 2px solid #fff7eda6;
     border-radius: 50%;
     background: #181b2ab3;
     touch-action: none;
     user-select: none;
+  }
+
+  .park-joystick {
+    grid-area: joystick;
+    position: relative;
+    justify-self: start;
+    width: calc(2 * var(--park-touch-size) + 9px);
+    margin-bottom: var(--park-control-inset);
+  }
+
+  .park-knife-joystick {
+    position: absolute;
+    z-index: 3;
+    top: 10px;
+    right: var(--park-right-inset);
+    width: clamp(64px, 20dvh, 92px);
+    opacity: 0.75;
   }
 
   .park-joystick-thumb {
