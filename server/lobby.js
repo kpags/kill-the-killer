@@ -6,7 +6,7 @@ import { winnerDisplayMs } from '../shared/combat.js'
 import { createParkSession, interactInPark, lockFiringRangeInPark, parkView, playParkAction, setParkInput,
   shootBasketballInPark, stepPark, stopParkInput } from './parkSession.js'
 import { advanceParkCombat, attackInPark, equipParkItem, removeParkPlayer, spectateInPark, startParkItemSkill,
-  stopParkItemSkill } from './parkCombat.js'
+  stopParkItemSkill, stunInPark } from './parkCombat.js'
 import { useSmokeInPark, useUtilityInPark } from './parkSmoke.js'
 import { normalizeInventorySlots } from '../shared/inventory.js'
 import { normalizePerkSlots } from '../shared/perks.js'
@@ -236,8 +236,10 @@ export function createLobbyServer({
       else if (type === 'firing_range_lock') interactionError = lockFiringRangeInPark(room.game, player.id, now, message.aimedAt)
       else if (type === 'play_action') interactionError = playParkAction(room.game, player.id, message.action, now)
       else if (type === 'attack') {
-        interactionError = attackInPark(room.game, player.id, message.actorId, now, message.itemId, message.useSkill)
+        interactionError = attackInPark(room.game, player.id, message.actorId, now, message.itemId, message.useSkill,
+          message.allowMeleeStun === true)
       }
+      else if (type === 'stun') interactionError = stunInPark(room.game, player.id, message.actorId, now)
       else if (type === 'equip_item') interactionError = equipParkItem(room.game, player.id, message.itemId, now)
       else if (type === 'begin_item_skill') interactionError = startParkItemSkill(room.game, player.id, now)
       else if (type === 'end_item_skill') interactionError = stopParkItemSkill(room.game, player.id, now)

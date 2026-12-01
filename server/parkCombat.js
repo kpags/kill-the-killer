@@ -1,6 +1,7 @@
 import { areas, constrain, randomGroundPoint } from '../shared/park.js'
 import { animationDuration, batRevealMs, blowgunFlightMs, blowgunItem, canKnifeTeleport,
-  blowgunTraceFadeMs, blowgunWindupMs, combatCueFadeMs, combatFeedbackDuration, deathFadeMs, equippedAttackRange, inAttackRange, isLiving,
+  blowgunTraceFadeMs, blowgunWindupMs, combatCueFadeMs, combatFeedbackDuration, deathFadeMs, equippedAttackRange, equippedStunRange,
+  inAttackRange, isLiving,
   isRockStunned, isSurvivalContender, knifeSkillMeters, knifeTeleportBlinkMs, meleeSkillEffectMs, npcPenaltyMs,
   penaltyNoticeLimit, pistolShotAt, poisonMs,
   respawnDelayMs, rockFlightMs, rockItem, rockWindupMs,
@@ -390,23 +391,71 @@ export function equipParkItem(game, playerId, itemId, now = performance.now()) {
   actor.equippedItem = itemId
 }
 
-export function attackInPark(game, playerId, actorId, now, itemId, useSkill) {
-  const actor = game.players.get(playerId)
+function attackBlock(game, actor, now) {
   if (!isLiving(actor)) return 'You cannot attack right now.'
   if (game.result) return 'The match has ended.'
   if (actor.penaltyUntil > now) return 'Items are disabled during a penalty.'
   if (actor.combat || ['consume', 'basketball', 'firing-range'].includes(actor.mode)) return 'Wait for your current action to finish.'
+}
+
+function attackVisionBlock(game, actor, now) {
+  if (smokeObscuredUntil(actor, game.smokeClouds, now) > now) return 'The smoke is blocking your view.'
+  if (isFlashBlinded(actor, now)) return 'The flashbang is blocking your view.'
+}
+
+function attackVictim(game, actor, actorId) {
+  if (typeof actorId !== 'string') return
+  const victim = game.players.get(actorId) ?? game.npcs.get(actorId)
+  if (isLiving(victim) && victim !== actor && victim.mode !== 'hide' && victim.area === actor.area) return victim
+}
+
+function punchPlayer(game, actor, victim, now) {
+  if (['pre-stun', 'stun'].includes(victim.pose)) return 'That player is already reacting to a punch.'
+  const defensive = game.targets.get(victim.id) === actor.id
+  actor.facing = Math.sign(victim.x - actor.x) || actor.facing
+  beginCombat(actor, 'punch', now)
+  if (!inAttackRange(actor, victim, equippedStunRange(actor.equippedItem, actor.area))) flashPerk(actor, 'gomu_gomu', now)
+  if (dodgeAttack(game, victim, actor.id, now) || helmetBlocksStun(game, victim, actor.id, now)) return
+  victim.facing = -actor.facing
+  beginCombat(victim, 'pre-stun', now, { stun: defensive })
+  queueParkSound(game, actor.area, 'pre-stun')
+  if (!defensive) queueParkSound(game, actor.area, 'quick-stun')
+  if (!victim.isBot && (game.modeId === 'last_man_standing' || defensive)) {
+    victim.victimCue = { kind: 'stunned', startedAt: now }
+    if (defensive) victim.victimCue.holdUntil = victim.combat.endsAt + stunMs
+  }
+  recordPlayerStun(game, actor, victim, now, defensive)
+}
+
+export function stunInPark(game, playerId, actorId, now) {
+  const actor = game.players.get(playerId)
+  const blocked = attackBlock(game, actor, now) ?? attackVisionBlock(game, actor, now)
+  if (blocked) return blocked
+  const victim = attackVictim(game, actor, actorId)
+  if (!victim) return 'That model is unavailable.'
+  const range = equippedStunRange(actor.equippedItem, actor.area, actor.perks)
+  if (!inAttackRange(actor, victim, range)) return `Move within ${range} pixels of that model.`
+  if (game.npcs.has(victim.id)) {
+    addCombatFeedback(actor, 'information', 'NPC', now, { subject: victim })
+    return
+  }
+  refreshParkTargets(game, now)
+  return punchPlayer(game, actor, victim, now)
+}
+
+export function attackInPark(game, playerId, actorId, now, itemId, useSkill, allowMeleeStun = false) {
+  const actor = game.players.get(playerId)
+  const blocked = attackBlock(game, actor, now)
+  if (blocked) return blocked
   if (itemId !== undefined && itemId !== actor.equippedItem) return 'Equip that item first.'
   itemId = actor.equippedItem
   const range = equippedAttackRange(itemId, actor.area, actor.perks)
   if (!range) return 'That item cannot attack.'
-  if (smokeObscuredUntil(actor, game.smokeClouds, now) > now) return 'The smoke is blocking your view.'
-  if (isFlashBlinded(actor, now)) return 'The flashbang is blocking your view.'
+  const visionBlocked = attackVisionBlock(game, actor, now)
+  if (visionBlocked) return visionBlocked
   if (actor.itemReadyAt[actor.equippedItem] > now) return `The ${inventory[actor.equippedItem].name} is recharging.`
-  const victim = typeof actorId === 'string' && (game.players.get(actorId) ?? game.npcs.get(actorId))
-  if (!isLiving(victim) || victim === actor || victim.mode === 'hide' || victim.area !== actor.area) {
-    return 'That model is unavailable.'
-  }
+  const victim = attackVictim(game, actor, actorId)
+  if (!victim) return 'That model is unavailable.'
   refreshParkTargets(game, now)
   const isNpc = game.npcs.has(actorId)
   const isTarget = game.targets.get(actor.id) === victim.id
@@ -424,10 +473,10 @@ export function attackInPark(game, playerId, actorId, now, itemId, useSkill) {
     fireProjectile(game, actor, victim, isTarget, now)
     return
   }
-  const lastManStanding = game.modeId === 'last_man_standing'
-  const lethal = isNpc || isTarget || victim.mode === 'sit'
-  if (!lethal && ['pre-stun', 'stun'].includes(victim.pose)) return 'That player is already reacting to a punch.'
-  const defensiveStun = !lethal && game.targets.get(victim.id) === actor.id
+  if (!teleport && !isNpc && !isTarget && victim.mode !== 'sit') {
+    if (allowMeleeStun) return punchPlayer(game, actor, victim, now)
+    return 'Use Stun to punch this player.'
+  }
   actor.facing = Math.sign(victim.x - actor.x) || actor.facing
   if (teleport) {
     actor.skillActivation = null
@@ -440,42 +489,29 @@ export function attackInPark(game, playerId, actorId, now, itemId, useSkill) {
   }
   const knife = itemId === knifeItem
   const bat = itemId === batItem
-  const pose = !lethal ? 'punch' : knife ? 'stab' : bat ? 'bat-swing' : 'kill'
-  beginCombat(actor, pose, now)
-  if (lethal && knife) {
+  beginCombat(actor, knife ? 'stab' : bat ? 'bat-swing' : 'kill', now)
+  if (knife) {
     actor.knifeAttackAt = now
     queueParkSound(game, actor.area, 'butterfly-knife-used')
   }
-  if (lethal && bat) queueParkSound(game, actor.area, 'spiked-bat-used')
+  if (bat) queueParkSound(game, actor.area, 'spiked-bat-used')
   if (!inAttackRange(actor, victim, equippedAttackRange(itemId, actor.area))) flashPerk(actor, 'gomu_gomu', now)
   if (dodgeAttack(game, victim, actor.id, now)) return
-  if (lethal) {
-    if (knife) {
-      victim.knifeHitAt = now
-      const approach = Math.sign(actor.x - victim.x) || -actor.facing
-      const impactPose = approach === victim.facing ? 'face-hit' : 'head-hit'
-      victim.knifeImpact = { pose: impactPose, facing: victim.facing, startedAt: now,
-        endsAt: now + animationDuration(victim.color, impactPose) }
-      const hits = victim.knifeHits ??= new Map()
-      const count = (hits.get(actor.id) ?? 0) + 1
-      if (count < inventory[itemId].hits_to_kill) {
-        hits.set(actor.id, count)
-        addCombatFeedback(actor, 'information', `${count} / ${inventory[itemId].hits_to_kill} hits`, now)
-        return
-      }
+  if (knife) {
+    victim.knifeHitAt = now
+    const approach = Math.sign(actor.x - victim.x) || -actor.facing
+    const impactPose = approach === victim.facing ? 'face-hit' : 'head-hit'
+    victim.knifeImpact = { pose: impactPose, facing: victim.facing, startedAt: now,
+      endsAt: now + animationDuration(victim.color, impactPose) }
+    const hits = victim.knifeHits ??= new Map()
+    const count = (hits.get(actor.id) ?? 0) + 1
+    if (count < inventory[itemId].hits_to_kill) {
+      hits.set(actor.id, count)
+      addCombatFeedback(actor, 'information', `${count} / ${inventory[itemId].hits_to_kill} hits`, now)
+      return
     }
-    killModel(game, victim, { actor, isTarget, itemId, killerName: actor.name, killerColor: actor.color }, now)
-  } else if (!helmetBlocksStun(game, victim, actor.id, now)) {
-    victim.facing = -actor.facing
-    beginCombat(victim, 'pre-stun', now, { stun: defensiveStun })
-    queueParkSound(game, actor.area, 'pre-stun')
-    if (!defensiveStun) queueParkSound(game, actor.area, 'quick-stun')
-    if (!victim.isBot && (lastManStanding || defensiveStun)) {
-      victim.victimCue = { kind: 'stunned', startedAt: now }
-      if (defensiveStun) victim.victimCue.holdUntil = victim.combat.endsAt + stunMs
-    }
-    recordPlayerStun(game, actor, victim, now, defensiveStun)
   }
+  killModel(game, victim, { actor, isTarget, itemId, killerName: actor.name, killerColor: actor.color }, now)
 }
 
 function respawn(game, actor, now) {
@@ -491,6 +527,11 @@ function respawn(game, actor, now) {
     flashExposure: null, knifeHits: null, knifeHitAt: undefined, knifeImpact: null,
   })
   resetXray(actor, now)
+  if (game.modeId === 'Hitman') {
+    actor.penaltyUntil = undefined
+    actor.penaltySound = null
+    game.penaltyNotices = game.penaltyNotices.filter(({ playerId }) => playerId !== actor.id)
+  }
 }
 
 function advanceKnifeTeleports(game, now) {

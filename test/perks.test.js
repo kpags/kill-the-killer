@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { attackInPark, advanceParkCombat, equipParkItem } from '../server/parkCombat.js'
+import { attackInPark, advanceParkCombat, equipParkItem, stunInPark } from '../server/parkCombat.js'
 import { createParkSession, interactInPark, parkView, playParkAction, setParkInput, stepPark } from '../server/parkSession.js'
 import { useSmokeInPark } from '../server/parkSmoke.js'
 import { animationDuration, blowgunCooldownMs, blowgunItem, poisonMs, rockItem } from '../shared/combat.js'
@@ -114,7 +114,8 @@ test('Helmet only blocks punches and Rock stuns from the assigned target of the 
       game.targets.set(a.id, 'c')
       game.targets.set(b.id, target)
       equipParkItem(game, a.id, item)
-      assert.equal(attackInPark(game, a.id, b.id, 0), undefined)
+      const hit = item === rockItem ? attackInPark : stunInPark
+      assert.equal(hit(game, a.id, b.id, 0), undefined)
       const at = item === rockItem ? game.projectiles[0].hitAt : 0
       if (item === rockItem) advanceParkCombat(game, at)
       assert.equal(Boolean(b.combat), !blocked)

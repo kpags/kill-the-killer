@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { areas, gameplayFeedbackMs } from '../shared/park.js'
-import { combatCueFadeMs, equippedAttackRange, killFlashMs,
+import { combatCueFadeMs, equippedAttackRange, equippedStunRange, killFlashMs,
   poisonBlink, poisonBlinkMs, respawnFadeMs, skillHoldMs, victimCueFadeAt } from '../shared/combat.js'
 import { maxProfile, profileBarSize, profileBars, profileFill } from '../shared/profile.js'
 import killedCueArt from '../assets/animation/killed/sprite_sheet.png'
@@ -11,6 +11,7 @@ import attackIcon from '../assets/images/controls/mobile/attack.png'
 import interactIcon from '../assets/images/controls/mobile/interact.png'
 import scoreboardIcon from '../assets/images/controls/mobile/scoreboard.png'
 import sprintIcon from '../assets/images/controls/mobile/sprint.png'
+import stunIcon from '../assets/images/controls/mobile/stun.png'
 import AudioSettings from './AudioSettings.vue'
 import BasketballGame from './BasketballGame.vue'
 import FiringRangeGame from './FiringRangeGame.vue'
@@ -55,9 +56,9 @@ const controlGroups = computed(() => [
     ['E', 'Interact, hide, or leave an activity'],
     ['F', 'Open or close the Actions wheel'],
     ['Hold G', 'Arm or disarm the equipped item’s active skill'],
-    ['Mouse move', 'Aim at a model or highlight an inventory item'],
+    ['Mouse move', 'Aim at a model'],
     ['Left click', 'Use the equipped item or select a slot in the inventory bar'],
-    ['Hold right click', 'Open the Inventory wheel. Release to equip the highlighted item.'],
+    ['Right click', 'Punch a nearby player to stun them'],
     ...inventorySlots.value.flatMap(([, item], index) => item ? [[String(index + 1), `Equip ${item.name}`]] : []),
   ] },
   { title: 'Menus and activities', bindings: [
@@ -89,6 +90,7 @@ const mobileLandscape = ref(touchLandscape.matches)
 const touchMelee = computed(() => mobileLandscape.value && inventory[equippedItem.value]?.type.sub === 'melee')
 const deployingUtility = computed(() => deployedUtilityIds.includes(equippedItem.value))
 const currentAttackRange = computed(() => equippedAttackRange(equippedItem.value, props.state?.area, props.state?.perks))
+const currentStunRange = computed(() => equippedStunRange(equippedItem.value, props.state?.area, props.state?.perks))
 const cooldownItems = Object.keys({ ...itemSkillCooldownMs, ...itemCooldownMs })
 const itemCooldownSweeps = reactive({})
 const skillCooldownSweeps = reactive({})
@@ -141,8 +143,6 @@ const playerListOpen = ref(null)
 const scoreboardButton = ref(null)
 const scoreboardCloseButton = ref(null)
 const actionsOpen = ref(false)
-const inventoryOpen = ref(false)
-const hoveredInventoryItem = ref(null)
 const actionsDialog = ref(null)
 const resumeButton = ref(null)
 const settingsButton = ref(null)
@@ -182,13 +182,14 @@ const blackout = computed(() => ['dying', 'respawning'].includes(props.state?.li
 const canAct = computed(() => alive.value && !props.state?.matchEnded && !playingActivity.value && playerListOpen.value !== 'touch'
   && !['combat', 'consume'].includes(props.state?.mode))
 const canEquip = computed(() => canAct.value && artReady.value && !props.screenBlocked && !props.reconnecting
-  && !pauseScreen.value && !actionsOpen.value && !inventoryOpen.value)
+  && !pauseScreen.value && !actionsOpen.value)
 const canMove = computed(() => canAct.value && ['free', 'action'].includes(props.state?.mode))
 const movementBlocked = computed(() => props.screenBlocked || props.reconnecting || !artReady.value || !canMove.value
-  || Boolean(pauseScreen.value) || actionsOpen.value || inventoryOpen.value)
-const canAttack = computed(() => canAct.value && artReady.value && !props.screenBlocked && !props.reconnecting
-  && !pauseScreen.value && !actionsOpen.value && !inventoryOpen.value && !itemOnCooldown.value && !itemsDisabled.value
-  && equippedItem.value && (deployingUtility.value || !props.state?.flashExposure?.length))
+  || Boolean(pauseScreen.value) || actionsOpen.value)
+const canFight = computed(() => canEquip.value && !itemsDisabled.value)
+const canAttack = computed(() => canFight.value && !itemOnCooldown.value && equippedItem.value
+  && (deployingUtility.value || !props.state?.flashExposure?.length))
+const canStun = computed(() => canFight.value && !props.state?.flashExposure?.length && !props.state?.smokeObscured)
 const hasActiveItemSkill = computed(() => inventory[equippedItem.value]?.active_skill?.type === 'active')
 const canChargeSkill = computed(() => canAttack.value && hasActiveItemSkill.value && !skillCooldownSweeps[equippedItem.value])
 const meleeTargetId = computed(() => {
@@ -196,6 +197,12 @@ const meleeTargetId = computed(() => {
   const { actors } = props.state
   const local = actors.find(({ id }) => id === props.playerId)
   return nearestModel(actors, local, currentAttackRange.value)
+})
+const stunTargetId = computed(() => {
+  if (!mobileLandscape.value || !equippedItem.value || touchMelee.value || !canStun.value) return null
+  const { actors } = props.state
+  const local = actors.find(({ id }) => id === props.playerId)
+  return nearestModel(actors, local, currentStunRange.value)
 })
 const lifecycleNotice = computed(() => {
   if (props.state?.result || props.state?.victimCue?.kind === 'killed') return null
@@ -230,7 +237,6 @@ let draw
 let frameId
 let noticeTimeout
 let repeatInput
-let lastHoveredInventoryItem = null
 let disposed = false
 let fadedForeground = 0
 let activeCommand = false
@@ -266,7 +272,6 @@ function release() {
 function clearHeldControls() {
   playerListOpen.value = null
   clearSlotTooltip()
-  closeInventory()
   release()
 }
 
@@ -338,7 +343,7 @@ function showGameplayNotice(text) {
 }
 
 async function interact() {
-  if (pauseScreen.value || actionsOpen.value || inventoryOpen.value || activeCommand || props.reconnecting
+  if (pauseScreen.value || actionsOpen.value || activeCommand || props.reconnecting
     || hideCooldown.value || (!prompt.value && !playingActivity.value)) return
   activeCommand = true
   release()
@@ -378,32 +383,6 @@ function toggleActions() {
   actionsDialog.value.showModal()
 }
 
-function openInventory(event) {
-  if (event.button !== 2 || pauseScreen.value || actionsOpen.value || props.reconnecting || !canAct.value || !artReady.value) return
-  event.preventDefault()
-  playerListOpen.value = null
-  inventoryOpen.value = true
-  release()
-}
-
-function closeInventory() {
-  inventoryOpen.value = false
-  hoveredInventoryItem.value = null
-  lastHoveredInventoryItem = null
-}
-
-function hoverInventoryItem(key) {
-  hoveredInventoryItem.value = key
-  lastHoveredInventoryItem = key
-}
-
-function equipInventorySelection() {
-  if (!inventoryOpen.value) return
-  const itemId = lastHoveredInventoryItem
-  closeInventory()
-  if (itemId !== null) equipItem(itemId)
-}
-
 async function equipItem(itemId) {
   if (itemId === equippedItem.value || activeCommand || !canEquip.value) return
   activeCommand = true
@@ -428,14 +407,6 @@ function isTouchReleaseInButton(event) {
   if (event.pointerType !== 'touch') return false
   const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect()
   return event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom
-}
-
-function releaseInventory(event) {
-  if (event.button === 2) equipInventorySelection()
-}
-
-function checkInventoryHold(event) {
-  if (inventoryOpen.value && !(event.buttons & 2)) equipInventorySelection()
 }
 
 function preventContextMenu(event) {
@@ -485,7 +456,20 @@ function attack(event) {
 }
 
 function attackClosest() {
-  if (meleeTargetId.value && !activeCommand) performAttack(meleeTargetId.value, false)
+  if (meleeTargetId.value && !activeCommand) performAttack(meleeTargetId.value, false, true)
+}
+
+function stun(event) {
+  if (event.button !== 2 || mobileLandscape.value || !canStun.value || activeCommand) return
+  pointer = pointAt(event)
+  const { attackId } = draw(props.state, performance.now(), props.playerId, {
+    pointer, pickAttack: true, attackRange: currentStunRange.value,
+  })
+  if (attackId) performCombat('stun', { actorId: attackId })
+}
+
+function stunClosest() {
+  if (stunTargetId.value && !activeCommand) performCombat('stun', { actorId: stunTargetId.value })
 }
 
 function startSkillHold(source) {
@@ -525,14 +509,18 @@ function finishTouchAttack(event) {
   if (!completedHold && !skillArmed.value && isTouchReleaseInButton(event)) attackClosest()
 }
 
-async function performAttack(actorId, useSkill) {
+function performAttack(actorId, useSkill, allowMeleeStun = false) {
   const itemId = equippedItem.value
+  if (deployingUtility.value) return performCombat('use_utility', { itemId })
+  return performCombat('attack', { actorId, itemId, useSkill, allowMeleeStun })
+}
+
+async function performCombat(type, payload) {
   activeCommand = true
   releaseMovement()
   refocus()
   try {
-    if (deployingUtility.value) await props.command('use_utility', { itemId })
-    else await props.command('attack', { actorId, itemId, useSkill })
+    await props.command(type, payload)
   } catch (failure) {
     showGameplayNotice(failure.message)
   } finally {
@@ -568,7 +556,7 @@ async function toggleTouchScoreboard() {
     return
   }
   if (!props.state || props.state.matchEnded || props.reconnecting || pauseScreen.value
-    || actionsOpen.value || inventoryOpen.value || playingActivity.value) return
+    || actionsOpen.value || playingActivity.value) return
   clearHeldControls()
   playerListOpen.value = 'touch'
   await nextTick()
@@ -589,7 +577,7 @@ function keyDown(event) {
     }
     return
   }
-  if (pauseScreen.value || inventoryOpen.value) return
+  if (pauseScreen.value) return
   if (props.state?.spectating && !actionsOpen.value && !playerListOpen.value
     && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
     && (event.code === 'ArrowLeft' || event.code === 'ArrowRight')) {
@@ -707,7 +695,6 @@ watch(() => props.screenBlocked, (value) => { if (value) clearHeldControls() })
 watch(canAct, (value) => {
   if (value) return
   closeActions()
-  closeInventory()
 })
 watch(canMove, (value) => { if (!value) releaseMovement() })
 watch(equippedItem, clearTouchAttack)
@@ -812,14 +799,17 @@ function updateThreatEffects(now, serverNow, self, notTargetFeedbackAt) {
 function render(now) {
   if (props.state) {
     const label = overheadPrompt.value
+    const canPoint = canAttack.value && (!touchMelee.value || knifeSkillArmed.value)
+      || canStun.value && !mobileLandscape.value
     const { faded, head, hoveredId, serverNow, feedbackTop, notTargetFeedbackAt, smokeOpacity = 0,
       penaltyActive: penalized = false, penaltyStrength: strength = 0 } =
       draw(props.state, now, props.playerId, {
         showPrompt: Boolean(label),
-        pointer: canAttack.value && (!touchMelee.value || knifeSkillArmed.value) ? pointer : null,
+        pointer: canPoint ? pointer : null,
         gameplayNotice: gameplayNotice.value,
-        attackRange: currentAttackRange.value,
-        meleeTargetId: meleeTargetId.value,
+        attackRange: Math.max(canAttack.value ? currentAttackRange.value : 0,
+          canStun.value && !mobileLandscape.value ? currentStunRange.value : 0),
+        meleeTargetId: meleeTargetId.value ?? stunTargetId.value,
         aimingKnife: knifeSkillArmed.value,
       })
     const activation = props.state.skillActivation
@@ -888,8 +878,6 @@ onMounted(async () => {
   touchLandscape.addEventListener('change', updateTouchLayout)
   window.addEventListener('keydown', keyDown)
   window.addEventListener('keyup', keyUp)
-  window.addEventListener('mouseup', releaseInventory)
-  window.addEventListener('mousemove', checkInventoryHold)
   window.addEventListener('blur', clearHeldControls)
   document.addEventListener('visibilitychange', clearHeldControls)
   repeatInput = window.setInterval(() => {
@@ -922,8 +910,6 @@ onUnmounted(() => {
   touchLandscape.removeEventListener('change', updateTouchLayout)
   window.removeEventListener('keydown', keyDown)
   window.removeEventListener('keyup', keyUp)
-  window.removeEventListener('mouseup', releaseInventory)
-  window.removeEventListener('mousemove', checkInventoryHold)
   window.removeEventListener('blur', clearHeldControls)
   document.removeEventListener('visibilitychange', clearHeldControls)
 })
@@ -961,7 +947,7 @@ function readState() {
     modelScale: area.value?.modelScale,
     pause: pauseScreen.value,
     actionsOpen: actionsOpen.value,
-    inventoryOpen: inventoryOpen.value,
+    stunTargetId: stunTargetId.value,
     equippedItem: equippedItem.value,
     smokeObscured: props.state?.smokeObscured ?? false,
     smokeUntil: props.state?.smokeUntil ?? 0,
@@ -998,7 +984,7 @@ defineExpose({ readState })
 
 <template>
   <main class="park-game" :class="{ 'park-penalized': penaltyStrength > 0, 'park-pov-stunned': stunnedView }"
-    :style="{ '--penalty-grayscale': penaltyStrength }" @mousedown="openInventory" @contextmenu="preventContextMenu">
+    :style="{ '--penalty-grayscale': penaltyStrength }" @contextmenu="preventContextMenu">
     <header class="park-hud">
       <div class="park-profile">
         <div class="park-profile-track" role="meter" aria-labelledby="park-profile-label"
@@ -1078,7 +1064,7 @@ defineExpose({ readState })
         </defs>
       </svg>
       <canvas ref="canvas" tabindex="0" :aria-label="'Park · ' + (area?.name ?? 'loading')"
-        @pointermove="hover" @pointerleave="clearHover" @pointercancel="clearHover" @click="attack" />
+        @pointermove="hover" @pointerleave="clearHover" @pointercancel="clearHover" @click="attack" @contextmenu.prevent="stun" />
       <div v-if="intimidated" class="park-intimidation">
         <strong class="park-intimidation-message" role="status">Intimidated</strong>
       </div>
@@ -1221,6 +1207,11 @@ defineExpose({ readState })
             :style="{ '--skill-sweep': `${skillCooldownSweeps[equippedItem]}deg` }" aria-hidden="true"></span>
           <span v-if="equippedSkillProgress > 0" class="park-skill-outline" :style="skillOutlineStyle" aria-hidden="true"></span>
         </button>
+        <button v-else-if="mobileLandscape && equippedItem" type="button"
+          class="glass-button park-button park-touch-button park-touch-stun" aria-label="Stun closest model"
+          :disabled="!stunTargetId" @click="stunClosest">
+          <img class="park-touch-icon" :src="stunIcon" alt="" draggable="false" />
+        </button>
         <button type="button" class="glass-button park-button park-touch-button park-touch-wheel" aria-label="Actions" aria-haspopup="dialog"
           :disabled="!canAct || !artReady || reconnecting" @click="toggleActions">
           <img class="park-touch-icon" :src="actionsIcon" alt="" draggable="false" />
@@ -1252,32 +1243,6 @@ defineExpose({ readState })
         <button type="button" class="park-action-center" aria-label="Close Actions" @click="closeActions">Actions</button>
       </div>
     </dialog>
-
-    <div v-if="inventoryOpen" class="park-inventory-overlay">
-      <dialog open class="park-inventory-dialog" aria-labelledby="park-inventory-title">
-        <div class="park-actions-wheel">
-          <div v-for="([key, item], index) in inventorySlots" :key="index"
-            class="park-action-slice park-inventory-slice" :style="{ '--turn': `${index * 90}deg` }"
-            :aria-describedby="hoveredInventoryItem === key ? 'park-inventory-effect' : undefined"
-            @mouseenter="key && hoverInventoryItem(key)" @mouseleave="hoveredInventoryItem = null">
-            <span v-if="itemCooldownSweeps[key] > 0" class="park-inventory-cooldown"
-              :style="{ '--cooldown-sweep': `${360 - itemCooldownSweeps[key]}deg` }" aria-hidden="true"></span>
-            <span v-if="skillCooldownSweeps[key] > 0" class="park-skill-outline"
-              :style="{ '--skill-sweep': `${skillCooldownSweeps[key]}deg` }" aria-hidden="true"></span>
-            <span class="park-inventory-label">
-              {{ item?.name ?? 'Empty' }}
-              <small v-if="cooldownSeconds[key] > 0" class="park-inventory-remaining">
-                {{ cooldownSeconds[key] }} seconds cooldown
-              </small>
-            </span>
-          </div>
-          <h2 id="park-inventory-title" class="park-action-center">Inventory</h2>
-        </div>
-        <p v-if="hoveredInventoryItem" id="park-inventory-effect" class="park-inventory-tooltip" role="tooltip">
-          {{ inventory[hoveredInventoryItem].effect }}
-        </p>
-      </dialog>
-    </div>
 
     <dialog v-if="playerListOpen" open class="park-player-list"
       :class="{ 'park-player-list-touch': playerListOpen === 'touch', 'park-player-list-hitman': state.score != null }"
@@ -1714,11 +1679,6 @@ defineExpose({ readState })
   backdrop-filter: grayscale(1) brightness(0.5);
   mask-image: conic-gradient(transparent var(--cooldown-sweep), black 0);
   pointer-events: none;
-}
-
-.park-inventory-slice .park-inventory-cooldown {
-  inset: 0;
-  border-radius: inherit;
 }
 
 .park-skill-outline {
@@ -2190,8 +2150,7 @@ defineExpose({ readState })
   font-size: 0.9rem;
 }
 
-.park-actions-dialog,
-.park-inventory-dialog {
+.park-actions-dialog {
   width: min(19rem, calc(100vw - 24px), calc(100dvh - 24px));
   max-width: none;
   max-height: none;
@@ -2267,72 +2226,6 @@ defineExpose({ readState })
 .park-action-center:focus-visible {
   outline: 2px solid #ffc15c;
   outline-offset: 2px;
-}
-
-.park-inventory-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 5;
-  display: grid;
-  place-items: center;
-  background: #101728b8;
-  user-select: none;
-}
-
-.park-inventory-dialog {
-  position: relative;
-  container-type: inline-size;
-  width: min(20rem, calc(100vw - 24px), calc(100dvh - 9rem));
-  margin: 0;
-}
-
-.park-inventory-slice {
-  clip-path: polygon(50% 50%, 3.4% 0, 96.6% 0);
-  background: conic-gradient(from -43deg, var(--slice) 86deg, transparent 86deg);
-  mask-image: radial-gradient(circle closest-side, transparent 39%, #000 40%, #000 99%, transparent 100%);
-  cursor: default;
-  text-align: center;
-}
-
-.park-inventory-slice > .park-inventory-label {
-  top: 14%;
-  width: min(30%, 6rem);
-  font-size: clamp(0.625rem, 5cqw, 1rem);
-  line-height: 1.1;
-}
-
-.park-inventory-remaining {
-  display: block;
-  margin-top: 3px;
-  font-size: clamp(0.5rem, 3.75cqw, 0.75rem);
-  font-variant-numeric: tabular-nums;
-  opacity: 0.85;
-}
-
-.park-inventory-dialog h2 {
-  inset: 31%;
-  display: grid;
-  place-items: center;
-  margin: 0;
-  font-size: clamp(0.6875rem, 5.625cqw, 1.125rem);
-  cursor: default;
-}
-
-.park-inventory-tooltip {
-  position: absolute;
-  top: calc(100% + 10px);
-  left: 50%;
-  width: max-content;
-  max-width: min(20rem, calc(100vw - 24px));
-  margin: 0;
-  padding: 8px 12px;
-  transform: translateX(-50%);
-  border: 1px solid #ffdfba65;
-  border-radius: 10px;
-  background: #251e25;
-  font-size: 0.875rem;
-  text-align: center;
-  pointer-events: none;
 }
 
 .park-player-list {
@@ -2623,7 +2516,8 @@ defineExpose({ readState })
 
   .park-touch-sprint { grid-area: sprint; }
   .park-touch-interact { grid-area: interact; }
-  .park-touch-attack { position: relative; grid-area: attack; touch-action: none; }
+  .park-touch-attack,
+  .park-touch-stun { position: relative; grid-area: attack; touch-action: none; }
   .park-touch-wheel { grid-area: actions; }
   .park-touch-scoreboard { grid-area: scoreboard; }
 

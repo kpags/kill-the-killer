@@ -362,7 +362,7 @@ function stepParkBots(game, elapsedMs, now, respawned) {
       if (intent.kind === 'action') playParkAction(game, actor.id, intent.action, now)
       if (intent.kind === 'attack' || intent.kind === 'deploy') {
         if (actor.equippedItem === intent.item || !equipParkItem(game, actor.id, intent.item, now)) {
-          if (intent.kind === 'attack') attackInPark(game, actor.id, intent.id, now, intent.item)
+          if (intent.kind === 'attack') attackInPark(game, actor.id, intent.id, now, intent.item, undefined, true)
           else useUtilityInPark(game, actor.id, intent.item, now)
         }
       }

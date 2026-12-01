@@ -7,7 +7,7 @@ import { createParkSession, interactInPark, lockFiringRangeInPark, parkView, set
 import { simulateBasketballShot } from '../shared/basketball.js'
 import { rangeCenter, rangeCoordinate, rangePoints, rangeResultMs, rangeRings, rangeShotDelayMs,
   rangeSweepMax, rangeSweepMin } from '../shared/firingRange.js'
-import { attackInPark, equipParkItem } from '../server/parkCombat.js'
+import { attackInPark, equipParkItem, stunInPark } from '../server/parkCombat.js'
 import { useSmokeInPark } from '../server/parkSmoke.js'
 import { smokeItem } from '../shared/smoke.js'
 
@@ -87,7 +87,7 @@ test('basketball closes on a lethal hit, punch stun, rock stun, poison impact, o
     assert.equal(shootBasketballInPark(game, player.id, launch, 10), undefined)
     assert.equal(equipParkItem(game, attacker.id, item), undefined)
     const result = item === smokeItem ? useSmokeInPark(game, attacker.id, 20)
-      : attackInPark(game, attacker.id, player.id, 20, item)
+      : target ? attackInPark(game, attacker.id, player.id, 20, item) : stunInPark(game, attacker.id, player.id, 20)
     assert.equal(result, undefined)
     const hitAt = 20 + delay
     stepPark(game, 50, hitAt)

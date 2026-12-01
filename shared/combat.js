@@ -106,6 +106,10 @@ export function equippedAttackRange(item, area, perks) {
   return item === 'fist' ? attackRange : Number.parseFloat(inventory[item].max_distance)
 }
 
+export function equippedStunRange(item, area, perks) {
+  return equippedAttackRange(inventoryCategory(item) === 'melee' ? item : 'fist', area, perks)
+}
+
 export function canKnifeTeleport(attacker, target) {
   return isLiving(attacker) && isLiving(target) && target.id !== attacker.id
     && !target.hidden && target.mode !== 'hide' && inAttackRange(attacker, target, knifeSkillRange)

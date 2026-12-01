@@ -481,7 +481,7 @@ test('reconnecting a stunned killer preserves the shared stun deadline and targe
   const killer = members.find(({ game }) => game.state.target.name === 'Player 1')
   assert.ok(killer)
   await approach(host, created.playerId, killer.playerId)
-  assert.equal((await host.command('attack', { actorId: killer.playerId })).error, undefined)
+  assert.equal((await host.command('stun', { actorId: killer.playerId })).error, undefined)
   const pre = await killer.client.waitFor(({ state }) => state?.actors.some(({ id, pose }) => id === killer.playerId && pose === 'pre-stun'))
   const reaction = pre.state.actors.find(({ id }) => id === killer.playerId)
   assert.deepEqual(pre.state.victimCue, { kind: 'stunned', startedAt: reaction.combat.startedAt,

@@ -5,7 +5,7 @@ import { animationDuration, blowgunCooldownMs, blowgunFlightMs, blowgunItem, blo
   combatFeedbackMs, deathOpacity, killFlashMs, poisonMs, rockCooldownMs, rockFlightMs, rockItem, rockWindupMs, stunMs } from '../shared/combat.js'
 import { profileFill } from '../shared/profile.js'
 import { createParkSession, interactInPark, parkView, playParkAction, setParkInput, stepPark } from '../server/parkSession.js'
-import { advanceParkCombat, attackInPark, equipParkItem, refreshParkTargets, spectateInPark } from '../server/parkCombat.js'
+import { advanceParkCombat, attackInPark, equipParkItem, refreshParkTargets, spectateInPark, stunInPark } from '../server/parkCombat.js'
 import { useSmokeInPark } from '../server/parkSmoke.js'
 import { parkMatchMs } from '../server/parkMatch.js'
 import { smokeCooldownMs, smokeDurationMs, smokeHeight, smokeItem, smokeWidth } from '../shared/smoke.js'
@@ -94,7 +94,7 @@ test('the room-wide combat feed keeps and expires three FIFO entries per action'
     advanceParkCombat(game, now)
     game.targets.set(attacker.id, observer.id)
     game.targets.set(victim.id, attacker.id)
-    assert.equal(attackInPark(game, attacker.id, victim.id, now), undefined)
+    assert.equal(stunInPark(game, attacker.id, victim.id, now), undefined)
   }
   for (const [index, victim] of victims.entries()) {
     const now = 2500 + index * 500
@@ -424,7 +424,8 @@ test('combat queues only accepted kill and stun sounds at the corresponding phas
       const kinds = () => game.soundEvents.get(3)?.map(({ kind }) => kind) ?? []
       assert.match(attackInPark(game, '0', 'missing', 99), /unavailable/)
       assert.equal(game.soundEvents.size, 0)
-      assert.equal(attackInPark(game, '0', victim, 100), undefined)
+      const hit = victim === '2' || victim === '3' ? stunInPark : attackInPark
+      assert.equal(hit(game, '0', victim, 100), undefined)
       assert.deepEqual([...game.soundEvents.keys()], [3])
       assert.deepEqual(kinds(), impact)
       assert.ok(game.soundEvents.get(3).every(({ variant }) => variant >= 0 && variant < 1))
@@ -437,7 +438,7 @@ test('combat queues only accepted kill and stun sounds at the corresponding phas
     }
 
     const game = emptyGame(mode)
-    assert.equal(attackInPark(game, '0', '3', 0), undefined)
+    assert.equal(stunInPark(game, '0', '3', 0), undefined)
     game.soundEvents.clear()
     assert.equal(attackInPark(game, '2', '3', 200), undefined)
     advanceParkCombat(game, 450)
@@ -689,7 +690,7 @@ test('killer stuns last three seconds after pre-stun and reassign only in Hitman
     attacker.profile = 16
     victim.profile = 80
     const targets = new Map(game.targets)
-    assert.equal(attackInPark(game, '0', '3', 100), undefined)
+    assert.equal(stunInPark(game, '0', '3', 100), undefined)
     assert.equal(game.players.get('0').pose, 'punch')
     assert.equal(victim.pose, 'pre-stun')
     assert.equal(victim.combat.endsAt, 550)
@@ -708,7 +709,7 @@ test('killer stuns last three seconds after pre-stun and reassign only in Hitman
     advanceParkCombat(game, 550)
     assert.equal(victim.pose, 'stun')
     assert.deepEqual(victim.combat, { startedAt: 550, endsAt: 3550 })
-    assert.match(attackInPark(game, '0', '3', 600), /already reacting/)
+    assert.match(stunInPark(game, '0', '3', 600), /already reacting/)
     advanceParkCombat(game, 3099)
     if (mode === 'Hitman') {
       assert.equal(parkView(game, '3', 3099).target, null)
@@ -812,7 +813,7 @@ test('unrelated punches preserve targets, interrupt activities and finish after 
       attacker.spotId = 'hide-A'
       attacker.profile = activity === 'free' ? 7 : 33
       Object.assign(victim, { mode: activity, spotId: 'interact-B', seatSlot: 0, profile: 80 })
-      assert.equal(attackInPark(game, '0', '2', 0), undefined)
+      assert.equal(stunInPark(game, '0', '2', 0), undefined)
       assert.equal(attacker.mode, 'combat')
       assert.equal(attacker.spotId, null)
       assert.equal(victim.pose, 'pre-stun')
@@ -900,7 +901,7 @@ test('penalty blocks every item and the notice follows real area transitions', (
   assert.deepEqual(parkView(game, remote.id, 10_000).penaltyNotices, [])
 })
 
-test('an NPC penalty survives Hitman death and respawn with the same deadline', () => {
+test('a Hitman respawn clears the active NPC penalty and exposure while retaining its stat', () => {
   const game = emptyGame('Hitman')
   const npc = { id: 'npc', area: 0, x: 204, y: 290, color: 'purple', pose: 'walk' }
   game.npcs.set(npc.id, npc)
@@ -909,6 +910,7 @@ test('an NPC penalty survives Hitman death and respawn with the same deadline', 
   advanceParkCombat(game, 4000)
   assert.equal(parkView(game, '0', 4000).life, 'respawning')
   assert.equal(parkView(game, '0', 4000).penaltyUntil, 10_000)
+  assert.equal(parkView(game, '0', 4000).penaltySounds.length, 1)
   assert.equal(parkView(game, '1', 4000).penaltyNotices[0].area, 0)
   advanceParkCombat(game, 5500)
   const respawned = parkView(game, '0', 5500)
@@ -920,8 +922,12 @@ test('an NPC penalty survives Hitman death and respawn with the same deadline', 
   assert.equal(parkView(game, '0', 5999).respawnedAt, 5500)
   assert.equal(parkView(game, '0', 6000).respawnedAt, undefined)
   assert.equal(parkView(game, '1', 5500).respawnedAt, undefined)
-  assert.equal(respawned.penaltyUntil, 10_000)
-  assert.equal(parkView(game, '1', 5500).penaltyNotices[0].area, respawned.area)
+  assert.equal(respawned.penaltyUntil, undefined)
+  assert.equal(respawned.penaltyFadeAt, undefined)
+  assert.equal(respawned.penaltySounds, undefined)
+  assert.deepEqual(parkView(game, '1', 5500).penaltyNotices, [])
+  game.players.get('1').area = respawned.area
+  assert.equal(parkView(game, '1', 5500).actors.find(({ id }) => id === '0').penaltyGlowUntil, undefined)
 })
 
 test('penalties expose visible models and play a private clip for the penalized player', () => {
@@ -958,7 +964,7 @@ test('penalties expose visible models and play a private clip for the penalized 
 test('quick combat actions keep their own feedback timestamps and expire independently', () => {
   const game = emptyGame('Hitman')
   const attacker = game.players.get('0')
-  assert.equal(attackInPark(game, attacker.id, '2', 0), undefined)
+  assert.equal(stunInPark(game, attacker.id, '2', 0), undefined)
   const nextAttack = attacker.combat.endsAt
   advanceParkCombat(game, nextAttack)
   assert.equal(attackInPark(game, attacker.id, '1', nextAttack), undefined)
@@ -969,7 +975,7 @@ test('quick combat actions keep their own feedback timestamps and expire indepen
 
 test('a lethal attack can interrupt a stun without extending it through repeat punches', () => {
   const game = emptyGame()
-  attackInPark(game, '0', '3', 0)
+  stunInPark(game, '0', '3', 0)
   advanceParkCombat(game, 450)
   assert.equal(game.players.get('3').pose, 'stun')
   assert.equal(attackInPark(game, '2', '3', 500), undefined)

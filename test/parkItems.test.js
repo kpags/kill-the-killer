@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import atlases from '../assets/gameplay/atlases.json' with { type: 'json' }
-import { advanceParkCombat, attackInPark, equipParkItem, startParkItemSkill, stopParkItemSkill } from '../server/parkCombat.js'
+import { advanceParkCombat, attackInPark, equipParkItem, startParkItemSkill, stopParkItemSkill, stunInPark } from '../server/parkCombat.js'
 import { createParkSession, parkView, setParkInput, stepPark } from '../server/parkSession.js'
 import { useUtilityInPark } from '../server/parkSmoke.js'
 import { animationDuration, equippedAttackRange, knifeBlinkOpacity, knifeImpactMs, knifeSkillRange, knifeTeleportBlinkMs, pistolShotAt,
@@ -180,7 +180,7 @@ test('Flashbang exposure is private, lasts five seconds, and scales with distanc
   near.x = owner.x + 10
   assert.match(attackInPark(game, near.id, owner.id, 5099), /flashbang/)
   assert.deepEqual(parkView(game, near.id, 5100).flashExposure, [])
-  assert.equal(attackInPark(game, near.id, owner.id, 5100), undefined)
+  assert.equal(stunInPark(game, near.id, owner.id, 5100), undefined)
 })
 
 test('Butterfly Knife needs two normal hits and only teleports after its active skill is armed', () => {
@@ -360,7 +360,9 @@ test('close-range stuns use the punch animation and shared sounds for every mele
       const { game, actors: [owner, , unrelated, killer] } = match([item, null, null, null])
       const victim = defensive ? killer : unrelated
       victim.x += 8
-      assert.equal(attackInPark(game, owner.id, victim.id, impact), undefined)
+      assert.match(attackInPark(game, owner.id, victim.id, impact), /Use Stun/)
+      assert.equal(owner.combat, null)
+      assert.equal(attackInPark(game, owner.id, victim.id, impact, item, false, true), undefined)
       assert.equal(owner.pose, 'punch')
       assert.equal(victim.pose, 'pre-stun')
       assert.equal(owner.knifeAttackAt, undefined)
@@ -375,6 +377,31 @@ test('close-range stuns use the punch animation and shared sounds for every mele
       assert.deepEqual(sounds(), defensive ? ['pre-stun', 'full-stun'] : ['pre-stun', 'quick-stun'])
       assert.equal(victim.pose, defensive ? 'stun' : 'idle')
     }
+  }
+})
+
+test('dedicated stuns ignore ranged and utility cooldowns and only show feedback on NPCs', () => {
+  for (const item of [pistolItem, smokeItem]) {
+    const { game, actors: [owner, assigned, observer] } = match([null, pistolItem, smokeItem, null])
+    assert.equal(equipParkItem(game, owner.id, item, 0), undefined)
+    owner.itemReadyAt[item] = 1000
+    const npc = { id: 'npc', area: owner.area, x: owner.x + 4, y: owner.y, pose: 'walk', facing: 1, color: 'red' }
+    game.npcs.set(npc.id, npc)
+    assigned.x = owner.x + 20.01
+    assert.match(stunInPark(game, owner.id, assigned.id, 10), /within 20 pixels/)
+    assert.equal(stunInPark(game, owner.id, npc.id, 10), undefined)
+    assert.equal(npc.pose, 'walk')
+    assert.equal(owner.combat, null)
+    assert.equal(game.soundEvents.size, 0)
+    const [feedback] = parkView(game, owner.id, 10).combatFeedback
+    assert.deepEqual(feedback, { kind: 'information', text: 'NPC', startedAt: 10, actorId: npc.id })
+    assert.equal(parkView(game, observer.id, 10).combatFeedback, undefined)
+    assigned.x = owner.x + 20
+    assert.equal(stunInPark(game, owner.id, assigned.id, 20), undefined)
+    assert.equal(owner.pose, 'punch')
+    assert.equal(assigned.pose, 'pre-stun')
+    assert.equal(assigned.life, 'alive')
+    assert.equal(owner.itemReadyAt[item], 1000)
   }
 })
 
