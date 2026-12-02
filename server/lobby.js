@@ -31,22 +31,34 @@ export function createLobbyServer({
   reconnectGraceMs = 10_000,
   availableMapIds = mapIds,
   createGame = createParkSession,
+  authenticate = async () => null,
+  authRefreshMs = 30_000,
 } = {}) {
   const rooms = new Map()
   const sessions = new Map()
+
+  function acceptsOrigin(origin, hostHeader) {
+    if (!origin || allowedOrigins.includes(origin)) return true
+    try {
+      const url = new URL(origin)
+      return ['http:', 'https:'].includes(url.protocol) && url.host === hostHeader
+    } catch {
+      return false
+    }
+  }
+
   const server = new WebSocketServer({
     host,
     port,
     path: '/ws',
     maxPayload: 4096,
-    verifyClient({ origin, req }) {
-      if (!origin || allowedOrigins.includes(origin)) return true
-      try {
-        const url = new URL(origin)
-        return ['http:', 'https:'].includes(url.protocol) && url.host === req.headers.host
-      } catch {
-        return false
-      }
+    verifyClient({ origin, req }, done) {
+      if (!acceptsOrigin(origin, req.headers.host)) return done(false, 403, 'Invalid origin')
+      authenticate(req.headers.cookie).then((account) => {
+        if (!account) return done(false, 401, 'Log in to continue')
+        req.account = account
+        done(true)
+      }, () => done(false, 503, 'Account service unavailable'))
     },
   })
 
@@ -141,11 +153,11 @@ export function createLobbyServer({
   }
 
   function addHuman(socket, room, index, { perks, inventory }) {
-    const number = room.slots.filter((player) => player && !player.isBot).length + 1
     const player = {
       id: randomUUID(),
       token: randomBytes(32).toString('hex'),
-      name: `Player ${number}`,
+      accountId: socket.account.id,
+      name: socket.account.username,
       ready: false,
       isBot: false,
       perks: normalizePerkSlots(perks),
@@ -175,7 +187,7 @@ export function createLobbyServer({
 
       if (type === 'resume') {
         const member = sessions.get(message.token)
-        if (!member) return reject('Your room session has ended.', 'SESSION_ENDED')
+        if (member?.accountId !== socket.account.id) return reject('Your room session has ended.', 'SESSION_ENDED')
         clearTimeout(member.expiry)
         const previousSocket = member.socket
         if (previousSocket) {
@@ -295,7 +307,7 @@ export function createLobbyServer({
       }
       case 'rename': {
         const target = room.slots.find((member) => member && member.id === message.playerId)
-        if (!target || (target !== player && !(isHost && target.isBot))) return reject('You cannot edit that name.')
+        if (!isHost || !target?.isBot) return reject('Only the host can edit bot names.')
         const name = normalizePlayerName(message.name)
         if (!name) return reject('Use 1–10 letters, digits, or internal spaces.')
         target.name = name
@@ -315,12 +327,21 @@ export function createLobbyServer({
     result()
   }
 
-  server.on('connection', (socket) => {
+  function endAccountSession(socket) {
+    socket.account = null
+    if (socket.player) removePlayer(socket.player)
+    socket.close(4401, 'Log in to continue')
+  }
+
+  server.on('connection', (socket, request) => {
+    socket.account = request.account
+    socket.accountCookie = request.headers.cookie
     socket.alive = true
     socket.on('pong', () => { socket.alive = true })
     socket.on('error', () => socket.terminate())
     socket.on('message', (raw, isBinary) => {
-      if (isBinary) return
+      if (isBinary || !socket.account) return
+      if (socket.account.expiresAt <= Date.now()) return endAccountSession(socket)
       let message
       try { message = JSON.parse(raw.toString()) } catch { return }
       if (message?.type === 'game_input') {
@@ -356,6 +377,20 @@ export function createLobbyServer({
     }
   }, 10_000)
   heartbeat.unref()
+  const refreshAccounts = setInterval(() => {
+    for (const socket of server.clients) {
+      if (!socket.account || socket.readyState !== WebSocket.OPEN) continue
+      if (socket.account.expiresAt <= Date.now()) {
+        endAccountSession(socket)
+        continue
+      }
+      authenticate(socket.accountCookie).then((account) => {
+        if (socket.readyState !== WebSocket.OPEN) return
+        if (account?.id !== socket.account?.id) endAccountSession(socket)
+      }, () => socket.close(1013, 'Account service unavailable'))
+    }
+  }, authRefreshMs)
+  refreshAccounts.unref()
   let lastTick = performance.now()
   const simulation = setInterval(() => {
     const now = performance.now()
@@ -370,6 +405,7 @@ export function createLobbyServer({
   simulation.unref()
   server.on('close', () => {
     clearInterval(heartbeat)
+    clearInterval(refreshAccounts)
     clearInterval(simulation)
     for (const player of sessions.values()) clearTimeout(player.expiry)
   })

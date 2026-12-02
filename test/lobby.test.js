@@ -31,7 +31,12 @@ function createBotEncounter(players, _random, modeId, startedAt) {
 }
 
 async function setup(context, options) {
-  const server = createLobbyServer({ port: 0, host: '127.0.0.1', reconnectGraceMs: 500, ...options })
+  const authenticate = async (cookie) => {
+    if (!cookie?.startsWith('test-account=')) return null
+    const username = decodeURIComponent(cookie.slice('test-account='.length))
+    return { id: username, username, expiresAt: Date.now() + 60_000 }
+  }
+  const server = createLobbyServer({ port: 0, host: '127.0.0.1', reconnectGraceMs: 500, authenticate, ...options })
   context.after(() => new Promise((resolve) => {
     for (const socket of server.clients) socket.terminate()
     server.close(resolve)
@@ -39,8 +44,10 @@ async function setup(context, options) {
   await once(server, 'listening')
   const url = `ws://127.0.0.1:${server.address().port}/ws`
 
-  return async function connect() {
-    const socket = new WebSocket(url)
+  let nextAccount = 0
+  return async function connect(username = `Player ${++nextAccount}`) {
+    const headers = username ? { Cookie: 'test-account=' + encodeURIComponent(username) } : {}
+    const socket = new WebSocket(url, { headers })
     const messages = []
     socket.on('message', (event) => messages.push(JSON.parse(event.toString())))
     await once(socket, 'open')
@@ -57,6 +64,8 @@ async function setup(context, options) {
 
     return {
       socket,
+      username,
+      reconnect: () => connect(username),
       waitFor,
       command(type, attributes) {
         const id = ++requestId
@@ -66,6 +75,31 @@ async function setup(context, options) {
     }
   }
 }
+
+test('room authentication rejects anonymous upgrades and room tokens from a different account', async (context) => {
+  const connect = await setup(context)
+  await assert.rejects(connect(null), /401/)
+  const alice = await connect('Alice')
+  const bob = await connect('Bob')
+  const created = await alice.command('create', { username: 'SomeoneElse' })
+  assert.equal(created.room.slots[0].name, 'Alice')
+  assert.equal((await bob.command('resume', { token: created.token })).code, 'SESSION_ENDED')
+  const aliceReloaded = await alice.reconnect()
+  assert.equal((await aliceReloaded.command('resume', { token: created.token })).playerId, created.playerId)
+})
+
+test('the lobby disconnects accounts when their API sessions are revoked', async (context) => {
+  let authorized = true
+  const authenticate = async (cookie) => authorized && cookie
+    ? { id: 'alice', username: 'Alice', expiresAt: Date.now() + 60_000 }
+    : null
+  const connect = await setup(context, { authenticate, authRefreshMs: 40 })
+  const client = await connect()
+  assert.equal((await client.command('create')).error, undefined)
+  const closed = once(client.socket, 'close')
+  authorized = false
+  assert.equal((await closed)[0], 4401)
+})
 
 async function ready(client, playerId) {
   assert.equal((await client.command('set_ready', { playerId, ready: true })).error, undefined)
@@ -91,7 +125,7 @@ test('one server runs City and Park rooms independently and resumes City on reco
   assert.equal((await parkHost.command('start')).error, undefined)
   assert.equal((await parkHost.waitFor(({ state }) => state?.mapId)).state.mapId, 'park')
   assert.equal((await guest.waitFor(({ state }) => state?.mapId)).state.mapId, 'city')
-  const replacement = await connect()
+  const replacement = await guest.reconnect()
   const resumed = await replacement.command('resume', { token: joined.token })
   assert.equal(resumed.room.selectedMapId, 'city')
   const { state } = await replacement.waitFor(({ state }) => state?.mapId)
@@ -114,7 +148,7 @@ test('only the host can kick another lobby player or bot and the kicked session 
   assert.equal((await host.command('kick', { playerId: joined.playerId })).error, undefined)
   assert.match((await guest.waitFor(({ type }) => type === 'room_closed')).reason, /host kicked you/)
   assert.equal((await host.command('add_bot', { index: 1 })).error, undefined)
-  const replacement = await connect()
+  const replacement = await guest.reconnect()
   assert.equal((await replacement.command('resume', { token: joined.token })).code, 'SESSION_ENDED')
 })
 
@@ -142,7 +176,7 @@ test('a human departure is announced and the last remaining player wins in eithe
     const { state } = await guest.waitFor(({ state }) => state?.result)
     assert.equal(state.result.winners[0].id, joined.playerId)
     assert.deepEqual(state.combatFeed.map(({ kind, actor }) => ({ kind, actor })), [
-      { kind: 'player-left', actor: { name: 'Player 1', color: leavingHostColor } },
+      { kind: 'player-left', actor: { name: host.username, color: leavingHostColor } },
     ])
   }
 })
@@ -159,7 +193,7 @@ test('room memberships carry validated perk slots into matches and retain them o
   assert.equal((await host.command('start')).error, undefined)
   assert.deepEqual((await host.waitFor(({ type }) => type === 'park')).state.perks, ['gas_mask', 'athletic'])
   assert.deepEqual((await guest.waitFor(({ type }) => type === 'park')).state.perks, [null, 'gomu_gomu'])
-  const resumed = await connect()
+  const resumed = await guest.reconnect()
   assert.equal((await resumed.command('resume', { token: joined.token, perks: ['antidote', 'helmet'] })).error, undefined)
   assert.deepEqual((await resumed.waitFor(({ type }) => type === 'park')).state.perks, [null, 'gomu_gomu'])
 })
@@ -178,7 +212,7 @@ test('Start requires two occupied slots and every human connected and ready', { 
   guest.socket.close()
   await host.waitFor(({ room }) => room?.slots[1]?.connected === false)
   assert.match((await host.command('start')).error, /connected and ready/)
-  const replacement = await connect()
+  const replacement = await guest.reconnect()
   assert.equal((await replacement.command('resume', { token: joined.token })).error, undefined)
   assert.equal((await host.command('start')).error, undefined)
   const { state } = await replacement.waitFor(({ type }) => type === 'park')
@@ -216,7 +250,7 @@ test('a timed Hitman tie broadcasts all winners and closes the room after the vi
   ])
 })
 
-test('rooms synchronize human numbering and enforce slot and player permissions', { timeout: 5000 }, async (context) => {
+test('rooms use account names and enforce slot and bot rename permissions', { timeout: 5000 }, async (context) => {
   const connect = await setup(context, { availableMapIds: ['park', 'quiet_lane'] })
   const host = await connect()
   const created = await host.command('create')
@@ -240,15 +274,15 @@ test('rooms synchronize human numbering and enforce slot and player permissions'
   assert.match((await host.command('select_map', { mapId: 'missing' })).error, /unavailable/)
   assert.equal((await host.command('select_map', { mapId: 'quiet_lane' })).error, undefined)
   await guest.waitFor(({ room }) => room?.selectedMapId === 'quiet_lane')
-  assert.match((await host.command('rename', { playerId: joined.playerId, name: 'Other' })).error, /cannot/)
-  assert.match((await guest.command('rename', { playerId: bot.id, name: 'Other' })).error, /cannot/)
+  assert.match((await host.command('rename', { playerId: joined.playerId, name: 'Other' })).error, /Only the host can edit bot names/)
+  assert.match((await guest.command('rename', { playerId: bot.id, name: 'Other' })).error, /Only the host/)
   assert.match((await host.command('set_ready', { playerId: bot.id, ready: false })).error, /only change/)
-  assert.match((await guest.command('rename', { playerId: joined.playerId, name: 'Bad name!' })).error, /letters/)
+  assert.match((await host.command('rename', { playerId: bot.id, name: 'Bad name!' })).error, /letters/)
   assert.equal((await host.command('rename', { playerId: bot.id, name: 'Trail Bot' })).error, undefined)
-  assert.equal((await guest.command('rename', { playerId: joined.playerId, name: ' Guest 2 ' })).error, undefined)
+  assert.match((await guest.command('rename', { playerId: joined.playerId, name: 'Guest2' })).error, /Only the host/)
   assert.equal((await guest.command('set_ready', { playerId: joined.playerId, ready: true })).error, undefined)
   const updated = await host.waitFor(({ room }) => room?.slots[1]?.ready)
-  assert.equal(updated.room.slots[1].name, 'Guest 2')
+  assert.equal(updated.room.slots[1].name, guest.username)
   assert.equal(updated.room.slots[2].name, 'Trail Bot')
 
   const third = await connect()
@@ -256,10 +290,11 @@ test('rooms synchronize human numbering and enforce slot and player permissions'
   const contenders = await Promise.all([connect(), connect()])
   const results = await Promise.all(contenders.map((client) => client.command('join', { code })))
   assert.equal(results.filter((item) => item.error === 'This room is full.').length, 1)
-  assert.equal(results.find((item) => item.room).room.slots[5].name, 'Player 4')
+  assert.equal(results.find((item) => item.room).room.slots[5].name, contenders[results.findIndex((item) => item.room)].username)
   await guest.command('leave')
-  const refill = await contenders[results.findIndex((item) => item.error)].command('join', { code })
-  assert.equal(refill.room.slots[1].name, 'Player 4')
+  const waiting = contenders[results.findIndex((item) => item.error)]
+  const refill = await waiting.command('join', { code })
+  assert.equal(refill.room.slots[1].name, waiting.username)
 
   await host.command('leave')
   const closed = await third.waitFor(({ type }) => type === 'room_closed')
@@ -336,7 +371,7 @@ test('the penalty clip reaches the penalized player and stays private even from 
   const [hunterAudio, bystanderAudio] = await Promise.all([hunter.waitFor(audio), bystander.waitFor(audio)])
   assert.deepEqual(hunterAudio.sounds, bystanderAudio.sounds)
   assert.deepEqual(hunterAudio.sounds.map(({ kind }) => kind), ['kill'])
-  const resumed = await connect()
+  const resumed = await host.reconnect()
   assert.equal((await resumed.command('resume', { token: created.token })).error, undefined)
   const restored = await resumed.waitFor(({ state }) => state?.penaltySounds?.length)
   assert.deepEqual(restored.state.penaltySounds, ownPenalty.state.penaltySounds)
@@ -391,7 +426,7 @@ test('combat broadcasts the same winner and returns all players home three secon
   assert.match((await guest.command('interact')).error, /cannot interact/)
   assert.match((await guest.command('attack', { actorId: created.playerId })).error, /cannot attack/)
   guest.socket.close()
-  const replacement = await connect()
+  const replacement = await guest.reconnect()
   assert.equal((await replacement.command('resume', { token: joined.token })).error, undefined)
   const recovered = await replacement.waitFor(({ state }) => state?.life === 'dying')
   assert.equal(recovered.state.actors.find(({ id }) => id === joined.playerId).vanishesAt, corpse.vanishesAt)
@@ -421,7 +456,7 @@ test('combat broadcasts the same winner and returns all players home three secon
   assert.equal((await replacement.command('spectate_area', { area: 5 })).error, undefined)
   assert.equal((await replacement.waitFor(({ state }) => state?.area === 5)).state.spectating, true)
   replacement.socket.close()
-  const spectator = await connect()
+  const spectator = await guest.reconnect()
   await spectator.command('resume', { token: joined.token })
   const recoveredSpectator = await spectator.waitFor(({ state }) => state?.spectating && state.area === 5)
   assert.equal(recoveredSpectator.state.result.winners[0].id, created.playerId)
@@ -453,13 +488,13 @@ test('Hitman reconnect during death recovers the five-second respawn and a green
   assert.equal(search.state.target, null)
   assert.equal(search.state.targetReadyAt, startedAt + 3000)
   host.socket.close()
-  const resumedHunter = await connect()
+  const resumedHunter = await host.reconnect()
   assert.equal((await resumedHunter.command('resume', { token: created.token })).error, undefined)
   const resumedSearch = await resumedHunter.waitFor(({ state }) => state?.targetReadyAt)
   assert.equal(resumedSearch.state.targetReadyAt, search.state.targetReadyAt)
   assert.equal(resumedSearch.state.target, null)
   guest.socket.close()
-  const replacement = await connect()
+  const replacement = await guest.reconnect()
   await replacement.command('resume', { token: joined.token })
   const restored = await replacement.waitFor(({ state }) => state?.life === 'dying')
   assert.ok(restored.state.respawnMs > 0)
@@ -467,7 +502,7 @@ test('Hitman reconnect during death recovers the five-second respawn and a green
   const waiting = await replacement.waitFor(({ state }) => state?.life === 'respawning', 4000)
   assert.equal(waiting.state.spectating, false)
   replacement.socket.close()
-  const respawning = await connect()
+  const respawning = await guest.reconnect()
   await respawning.command('resume', { token: joined.token })
   const recoveredWait = await respawning.waitFor(({ state }) => state?.life === 'respawning')
   assert.ok(recoveredWait.state.respawnMs > 0)
@@ -515,7 +550,7 @@ test('reconnecting a stunned killer preserves the shared stun deadline and targe
   assert.deepEqual(pre.state.victimCue, { kind: 'stunned', startedAt: reaction.combat.startedAt,
     holdUntil: reaction.combat.endsAt + 3000 })
   killer.client.socket.close()
-  const replacement = await connect()
+  const replacement = await killer.client.reconnect()
   await replacement.command('resume', { token: killer.token })
   const stun = await replacement.waitFor(({ state }) => state?.actors.some(({ id, pose }) => id === killer.playerId && pose === 'stun'))
   const stunned = stun.state.actors.find(({ id }) => id === killer.playerId)
@@ -571,7 +606,7 @@ test('mode selection is host-only, synchronized, and restored on join and reconn
   guest.socket.close()
   await host.waitFor(({ room }) => room?.slots[1]?.connected === false)
   await host.command('select_mode', { modeId: 'last_man_standing' })
-  const replacement = await connect()
+  const replacement = await guest.reconnect()
   const restored = await replacement.command('resume', { token: joined.token })
   assert.equal(restored.room.selectedModeId, 'last_man_standing')
   assert.equal(restored.room.slots[1].ready, true)
@@ -592,7 +627,7 @@ test('a reconnect restores membership until the disconnect grace expires', { tim
   const joined = await guest.command('join', { code: created.room.code })
   guest.socket.close()
   await host.waitFor(({ room }) => room?.slots[1]?.connected === false)
-  const replacement = await connect()
+  const replacement = await guest.reconnect()
   const restored = await replacement.command('resume', { token: joined.token })
   assert.equal(restored.playerId, joined.playerId)
   assert.equal(restored.room.slots[1].connected, true)
@@ -601,7 +636,7 @@ test('a reconnect restores membership until the disconnect grace expires', { tim
   replacement.socket.close()
   await host.waitFor(({ type, room }) => type === 'room' && room.slots[1]?.connected === false)
   await host.waitFor(({ type, room }) => type === 'room' && room.slots[1] === null)
-  const newGuest = await connect()
+  const newGuest = await guest.reconnect()
   assert.equal((await newGuest.command('resume', { token: joined.token })).code, 'SESSION_ENDED')
   await newGuest.command('join', { code: created.room.code })
   host.socket.close()
@@ -651,7 +686,7 @@ test('host Start opens Park for the current roster and reconnect recovers the sa
   const stranger = await connect()
   assert.match((await stranger.command('join', { code: created.room.code })).error, /already started/)
   guest.socket.close()
-  const replacement = await connect()
+  const replacement = await guest.reconnect()
   const resumed = await replacement.command('resume', { token: joined.token })
   assert.equal(resumed.room.phase, 'park')
   const restored = await replacement.waitFor(({ type }) => type === 'park')

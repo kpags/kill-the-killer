@@ -1,0 +1,8 @@
+.git
+.env
+.env.*
+oci_keys/
+node_modules/
+dist/
+output/
+*.log

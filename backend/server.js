@@ -1,0 +1,184 @@
+import { createServer } from 'node:http'
+import { formatSessionCookie, hashPassword, hashToken, newToken, normalizeEmail, readSessionCookie,
+  resetLifetimeMs, sessionSeconds, validPassword, validToken, validUsername, verifyPassword } from './security.js'
+
+const invalidCredentials = 'Invalid username or password.'
+const invalidReset = 'This password reset link is invalid or expired.'
+const recoveryMessage = 'If an account uses that email, a password reset link will be sent.'
+const bodyLimit = 16 * 1024
+const rateWindowMs = 15 * 60 * 1000
+const limits = { register: 8, login: 30, 'forgot-password': 10, 'reset-password': 20 }
+
+class RequestError extends Error {
+  constructor(status, message) {
+    super(message)
+    this.status = status
+  }
+}
+
+function send(response, status, body, headers = {}) {
+  response.writeHead(status, { 'Cache-Control': 'no-store', 'Content-Type': 'application/json; charset=utf-8', ...headers })
+  response.end(body === undefined ? undefined : JSON.stringify(body))
+}
+
+async function readBody(request) {
+  if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') {
+    throw new RequestError(415, 'Send a JSON request.')
+  }
+  let length = 0
+  const chunks = []
+  // Keep the connection available for a 413 response after a payload exceeds the limit.
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    length += chunk.length
+    if (length > bodyLimit) {
+      request.resume()
+      throw new RequestError(413, 'The request is too large.')
+    }
+    chunks.push(chunk)
+  }
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (body && typeof body === 'object' && !Array.isArray(body)) return body
+  } catch {
+    // Malformed input receives the same response as a non-object payload.
+  }
+  throw new RequestError(400, 'Send a JSON object.')
+}
+
+function validateNewPassword(password, confirmPassword) {
+  if (!validPassword(password)) throw new RequestError(400, 'Use 8–128 letters, digits, or symbols for your password, without spaces.')
+  if (password !== confirmPassword) throw new RequestError(400, 'The passwords do not match.')
+}
+
+export function createAuthServer({ accounts, appOrigin, sendResetEmail, logger = console }) {
+  const attempts = new Map()
+  const secureCookie = new URL(appOrigin).protocol === 'https:'
+  let activeHashes = 0
+
+  function canAttempt(key, limit) {
+    const now = Date.now()
+    let attempt = attempts.get(key)
+    if (!attempt || attempt.until <= now) {
+      attempt = { count: 0, until: now + rateWindowMs }
+      attempts.set(key, attempt)
+    }
+    return ++attempt.count <= limit
+  }
+
+  async function passwordWork(work) {
+    if (activeHashes >= 2) throw new RequestError(429, 'Too many requests. Try again shortly.')
+    activeHashes++
+    try {
+      return await work()
+    } finally {
+      activeHashes--
+    }
+  }
+
+  async function issueReset(email) {
+    const token = newToken()
+    const digest = hashToken(token)
+    try {
+      if (!await accounts.createReset(email, digest, new Date(Date.now() + resetLifetimeMs))) return
+      await sendResetEmail(email, new URL('/#reset=' + token, appOrigin).href)
+    } catch {
+      logger.error('Password reset delivery failed.')
+      await accounts.deleteReset(digest).catch(() => {})
+    }
+  }
+
+  async function register(response, body) {
+    const { username, password, confirmPassword } = body
+    const email = normalizeEmail(body.email)
+    if (!validUsername(username)) throw new RequestError(400, 'Use 1–20 letters, digits, or symbols for your username, without spaces.')
+    if (!email) throw new RequestError(400, 'Enter a valid email address.')
+    validateNewPassword(password, confirmPassword)
+    const passwordHash = await passwordWork(() => hashPassword(password))
+    try {
+      await accounts.register(username, email, passwordHash)
+    } catch (error) {
+      if (error.code === '23505') throw new RequestError(409, 'That username or email is already in use.')
+      throw error
+    }
+    send(response, 201, { message: 'Account created. You can now log in.' })
+  }
+
+  async function login(response, body, previousToken, client) {
+    const { username, password } = body
+    if (!validUsername(username) || !validPassword(password)) throw new RequestError(401, invalidCredentials)
+    if (!canAttempt(`login:${client}:${username.toLowerCase()}`, 8)) {
+      throw new RequestError(429, 'Too many requests. Try again later.')
+    }
+    const user = await accounts.findUser(username)
+    const verified = await passwordWork(() => verifyPassword(password, user?.password_hash))
+    if (!verified || !user) throw new RequestError(401, invalidCredentials)
+    const token = newToken()
+    const expiresAt = new Date(Date.now() + sessionSeconds * 1000)
+    if (!await accounts.createSession(user, hashToken(token), expiresAt)) throw new RequestError(401, invalidCredentials)
+    if (previousToken) await accounts.deleteSession(hashToken(previousToken))
+    send(response, 200, { user: { id: user.id, username: user.username }, expiresAt },
+      { 'Set-Cookie': formatSessionCookie(token, secureCookie) })
+  }
+
+  async function handle(request, response) {
+    const path = request.url?.split('?')[0]
+    const token = readSessionCookie(request.headers.cookie)
+    if (request.method === 'GET' && path === '/api/health') {
+      try {
+        await accounts.check()
+        return send(response, 200, { status: 'ok' })
+      } catch {
+        return send(response, 503, { status: 'unavailable' })
+      }
+    }
+    if (request.method === 'GET' && path === '/api/auth/session') {
+      const session = token && await accounts.findSession(hashToken(token))
+      if (!session) throw new RequestError(401, 'Log in to continue.')
+      return send(response, 200, { user: { id: session.id, username: session.username }, expiresAt: session.expires_at })
+    }
+    const action = path?.startsWith('/api/auth/') && path.slice('/api/auth/'.length)
+    if (request.method !== 'POST' || !(action === 'logout' || Object.hasOwn(limits, action))) {
+      throw new RequestError(404, 'The endpoint was not found.')
+    }
+    if (request.headers.origin !== appOrigin) throw new RequestError(403, 'This origin cannot submit account requests.')
+    const client = request.headers['x-real-ip'] || request.socket.remoteAddress
+    if (Object.hasOwn(limits, action) && !canAttempt(`${action}:${client}`, limits[action])) {
+      throw new RequestError(429, 'Too many requests. Try again later.')
+    }
+    if (action === 'logout') {
+      if (token) await accounts.deleteSession(hashToken(token))
+      return send(response, 204, undefined, { 'Set-Cookie': formatSessionCookie(null, secureCookie) })
+    }
+    const body = await readBody(request)
+    if (action === 'register') return register(response, body)
+    if (action === 'login') return login(response, body, token, client)
+    const email = normalizeEmail(body.email)
+    if (!email) throw new RequestError(400, 'Enter a valid email address.')
+    if (action === 'forgot-password') {
+      send(response, 202, { message: recoveryMessage })
+      if (canAttempt(`reset-email:${email}`, 3)) void issueReset(email)
+      return
+    }
+    if (!validToken(body.token)) throw new RequestError(400, invalidReset)
+    validateNewPassword(body.password, body.confirmPassword)
+    const passwordHash = await passwordWork(() => hashPassword(body.password))
+    if (!await accounts.completeReset(email, hashToken(body.token), passwordHash)) throw new RequestError(400, invalidReset)
+    send(response, 200, { message: 'Password updated. Log in with your new password.' },
+      { 'Set-Cookie': formatSessionCookie(null, secureCookie) })
+  }
+
+  const server = createServer({ requestTimeout: 10_000, headersTimeout: 5000 }, (request, response) => {
+    handle(request, response).catch((error) => {
+      if (error instanceof RequestError) return send(response, error.status, { error: error.message })
+      logger.error('The backend service could not complete a request.')
+      send(response, 503, { error: 'The account service is temporarily unavailable.' })
+    })
+  })
+  const sweep = setInterval(() => {
+    for (const [key, attempt] of attempts) if (attempt.until <= Date.now()) attempts.delete(key)
+    accounts.pruneExpired().catch(() => logger.error('Could not prune expired account records.'))
+  }, rateWindowMs)
+  sweep.unref()
+  server.once('close', () => clearInterval(sweep))
+  return server
+}

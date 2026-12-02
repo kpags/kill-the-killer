@@ -3,11 +3,11 @@ import { ref } from 'vue'
 const storageKey = 'kill-the-killer-room-session'
 const reconnectWindowMs = 10_000
 
-function loadSession() {
+function loadSession(storageKey) {
   try { return window.sessionStorage.getItem(storageKey) } catch { return null }
 }
 
-function saveSession(token) {
+function saveSession(storageKey, token) {
   try {
     if (token) window.sessionStorage.setItem(storageKey, token)
     else window.sessionStorage.removeItem(storageKey)
@@ -16,13 +16,14 @@ function saveSession(token) {
   }
 }
 
-export function createRoomConnection(onRoomClosed, onParkSounds) {
+export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, onSessionCheck }) {
+  const accountStorageKey = `${storageKey}:${accountId}`
   const room = ref(null)
   const playerId = ref(null)
   const park = ref(null)
   const reconnecting = ref(false)
   const pending = new Map()
-  let token = loadSession()
+  let token = loadSession(accountStorageKey)
   let socket
   let opening
   let nextRequestId = 0
@@ -33,7 +34,7 @@ export function createRoomConnection(onRoomClosed, onParkSounds) {
   function clearRoom() {
     clearTimeout(retryTimer)
     token = null
-    saveSession(null)
+    saveSession(accountStorageKey, null)
     reconnectDeadline = 0
     reconnecting.value = false
     playerId.value = null
@@ -75,7 +76,7 @@ export function createRoomConnection(onRoomClosed, onParkSounds) {
     }
     if (message.token) {
       token = message.token
-      saveSession(token)
+      saveSession(accountStorageKey, token)
       playerId.value = message.playerId
       room.value = message.room
     }
@@ -98,7 +99,7 @@ export function createRoomConnection(onRoomClosed, onParkSounds) {
         resolve(connection)
       }, { once: true })
       connection.addEventListener('message', receive)
-      connection.addEventListener('close', () => {
+      connection.addEventListener('close', (event) => {
         clearTimeout(timer)
         socket = null
         opening = null
@@ -109,6 +110,11 @@ export function createRoomConnection(onRoomClosed, onParkSounds) {
           rejectRequest(error)
         }
         pending.clear()
+        if (!disposed && (event.code === 4401 || event.code === 1006)) onSessionCheck()
+        if (event.code === 4401) {
+          clearRoom()
+          return
+        }
         if (token && !disposed && !reconnecting.value) beginReconnect()
       }, { once: true })
     })

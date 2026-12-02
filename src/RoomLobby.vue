@@ -37,7 +37,7 @@ const playerCount = computed(() => props.room.slots.filter(Boolean).length)
 const startError = computed(() => roomStartError(props.room.slots))
 
 function canEdit(player) {
-  return player.id === props.playerId || (isHost.value && player.isBot)
+  return isHost.value && player.isBot
 }
 
 async function run(action) {
@@ -214,7 +214,7 @@ defineExpose({ focusHeading, readState })
                 <span class="slot-number" :aria-label="`Slot ${index + 1}`">{{ index + 1 }}</span>
                 <div v-if="player && canEdit(player)" :key="player.id" class="player-info">
                   <label class="player-label" :for="`player-name-${index}`">
-                    {{ player.isBot ? 'Bot name' : 'Your name' }}
+                    Bot name
                   </label>
                   <input
                     :id="`player-name-${index}`"

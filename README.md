@@ -1,14 +1,22 @@
 # Kill the Killer
 
-## Run the online lobby
+## Run the game with Docker Compose
 
-Install dependencies with `npm install`. Start the WebSocket server with `npm run server` in one terminal and the frontend with `npm run dev` in another. Open the Vite URL and use **Play** to create a room or **Join Room** to enter an invite code.
+Start Docker Desktop or another Docker engine with Compose. Copy `.env.sample` to `.env` when setting up the project for the first time. The sample contains local-only values.
 
-For devices on the same network, run `npm run dev -- --host 0.0.0.0` and open the Network URL printed by Vite on each device. Allow inbound traffic to the Vite port if the host firewall prompts you. Vite proxies `/ws` to the WebSocket server on port 8787. For a production-build check, keep the server running and use `npm run build` followed by `npm run preview`.
+```sh
+docker compose up --build --wait
+```
 
-For hosting, serve `dist/` and reverse proxy `/ws` with WebSocket upgrades to the Node process. Preserve the public Host header. If the frontend and socket use separate origins, set `VITE_WS_URL` at build time to the complete secure WebSocket URL and set `ROOM_ALLOWED_ORIGINS` on the server to the frontend origin. The server accepts a comma-separated list of origins. Set `PORT` for both processes if using a custom backend port with Vite. Rooms live in one server process and reset when it restarts.
+Open `http://localhost:8080` and create an account. After logging in, use **Play** to create a room or **Join Room** to enter an invite code. To test password recovery locally, request a link and read it with `docker compose logs backend`.
 
-Run `npm test` to check the WebSocket lobby.
+Nginx serves the frontend and proxies `/api/` and `/ws` on the same origin. The Node API applies PostgreSQL migrations on startup. Accounts and sessions persist in the `postgres-data` volume. Live rooms are held in memory and end when the WebSocket process restarts.
+
+For hosting, terminate HTTPS at a reverse proxy in front of the frontend port. Preserve the browser's `Host` header and WebSocket upgrade headers. Set `APP_ENV=production`, `APP_ORIGIN` to the public HTTPS origin, and `MAIL_MODE=smtp` with your provider's `SMTP_URL` and `SMTP_FROM`. Use database credentials specific to the deployment and update `DATABASE_URL` to match.
+
+For development with separate Node processes, point `DATABASE_URL` at a PostgreSQL instance reachable from the host. Set `APP_ORIGIN=http://localhost:5173` for the API and use `AUTH_API_ORIGIN=http://127.0.0.1:3000` for the WebSocket server. Vite proxies the API and WebSocket routes while you run `npm run dev`, `npm run backend`, and `npm run server` in separate terminals. The Node entry points can also load variables from `.env` using `node --env-file=.env backend/index.js` and `node --env-file=.env server/index.js`.
+
+Run `npm test` to check account flows and the WebSocket lobby.
 
 In Park, move within 20 map pixels of another model, then hover and click it (or tap on touch screens). NPCs, seated players, and your assigned target receive kills. Other standing players receive punches. Press **F** or tap **Actions** to choose Phone, Talk, Dance, or Scream. Last Man Standing offers restricted area spectating after elimination and shows the final survivor. Hitman respawns killed players after five seconds at a random position inside a random area's playable boundary.
 
