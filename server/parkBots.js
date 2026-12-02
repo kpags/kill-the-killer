@@ -1,4 +1,5 @@
-import { areas, constrain, groundRange, nearbySpot, sprintSpeed, walkSpeed } from '../shared/park.js'
+import { areasFor, constrain, groundRange, nearbySpot, sprintSpeed, walkSpeed } from '../shared/park.js'
+import { walkableWaypoint } from '../shared/walkable.js'
 import { equippedAttackRange, inAttackRange, isLiving, poisonSpeedFactor } from '../shared/combat.js'
 import { deployedUtilityIds, inventory, inventoryCategory, inventorySlotTypes, rockItem } from '../shared/inventory.js'
 import { normalizePerkSlots, perkDescriptions } from '../shared/perks.js'
@@ -16,14 +17,14 @@ const itemIds = Object.keys(inventory)
 const distance = (first, second) => Math.hypot(first.x - second.x, first.y - second.y)
 
 // These shared lanes cross the full playable width, including Carpark's step.
-const travelDepth = areas.map((area) => {
+function travelDepth(area) {
   const samples = [area.left, area.right]
   for (const [x] of area.ground) {
     if (x > area.left && x < area.right) samples.push(x - 0.01, x)
   }
   const ranges = samples.map((x) => groundRange(area, x))
   return (Math.max(...ranges.map(([top]) => top)) + Math.min(...ranges.map(([, bottom]) => bottom))) / 2
-})
+}
 
 export function randomBotLoadout(random) {
   const draw = (choices) => choices.splice(Math.floor(random() * choices.length), 1)[0]
@@ -37,11 +38,11 @@ export function randomBotLoadout(random) {
   }
 }
 
-export function createBotMemory(now, random) {
+export function createBotMemory(now, random, mapId) {
   return {
     nextDecisionAt: now + Math.floor(random() * botDecisionMs),
     intent: idle,
-    visited: areas.map(() => -Infinity),
+    visited: areasFor(mapId).map(() => -Infinity),
     tracks: new Map(),
     nextEscapeAt: 0,
     escapeUntil: 0,
@@ -60,8 +61,8 @@ function spotApproach(area, spot) {
 }
 
 export function observeParkBot(game, actor, now, { heartbeat, smokeObscured, penaltyNotices }) {
-  const area = areas[actor.area]
-  const here = { x: actor.x, y: actor.y, area: actor.area, pose: actor.pose }
+  const area = areasFor(actor.mapId)[actor.area]
+  const here = { x: actor.x, y: actor.y, area: actor.area, mapId: actor.mapId, pose: actor.pose }
   const target = game.players.get(game.targets.get(actor.id))
   const models = []
   if (!smokeObscured) {
@@ -88,7 +89,7 @@ export function observeParkBot(game, actor, now, { heartbeat, smokeObscured, pen
     target: target ? { color: target.color, name: target.name } : null,
     readyItems: actor.inventory.filter((item) => item && !(actor.itemReadyAt[item] > now)),
     meleeItem: actor.inventory[0],
-    meleeRange: equippedAttackRange(actor.inventory[0], actor.area, actor.perks),
+    meleeRange: equippedAttackRange(actor.inventory[0], actor.area, actor.perks, actor.mapId),
     penalized: actor.penaltyUntil > now,
     crowdReacting: Boolean(game.npcPanics.get(here.area)?.hasWitnesses),
     nearbySpotId: nearbySpot(actor)?.id,
@@ -143,9 +144,9 @@ function trackCandidates(observation, memory, now) {
 
 function travelTo(here, destination, sprint = false) {
   const direction = Math.sign(destination - here.area)
-  const area = areas[here.area]
+  const area = areasFor(here.mapId)[here.area]
   return { kind: 'move', point: {
-    x: direction > 0 ? area.right + 16 : area.left - 16, y: travelDepth[here.area],
+    x: direction > 0 ? area.right + 16 : area.left - 16, y: area.curbs ? here.y : travelDepth(area),
   }, sprint }
 }
 
@@ -190,7 +191,7 @@ function rest(observation, memory, now) {
   const talker = models.filter(({ pose }) => pose === 'talk')
     .sort((a, b) => distance(here, a) - distance(here, b))[0]
   if (!seat && modeId === 'Hitman' && talker && distance(here, talker) > 22 && distance(here, talker) <= 70) {
-    const point = constrain(areas[here.area], talker.x, talker.y)
+    const point = constrain(areasFor(here.mapId)[here.area], talker.x, talker.y)
     return { kind: 'move', point }
   }
   memory.restUntil = now + 3000
@@ -236,7 +237,7 @@ function rangedItem(observation, memory, target, now, random) {
   if (now < memory.nextRangedAt) return
   const { here, models, readyItems } = observation
   const options = readyItems.filter((item) => (inventoryCategory(item) === 'range' || item === rockItem)
-    && attackIsClear(here, target, models, equippedAttackRange(item, here.area)))
+    && attackIsClear(here, target, models, equippedAttackRange(item, here.area, undefined, here.mapId)))
   if (!options.length) return
   memory.nextRangedAt = now + 4500
   if (random() >= 0.7) return options[Math.floor(random() * options.length)]
@@ -261,7 +262,7 @@ function pursue(observation, memory, target, now, random) {
   memory.restUntil = 0
   const item = rangedItem(observation, memory, target, now, random)
   if (item) return beginAttack(memory, target, item, now, random)
-  const point = constrain(areas[here.area], target.x, target.y)
+  const point = constrain(areasFor(here.mapId)[here.area], target.x, target.y)
   const sprintRoom = distance(here, point) > meleeRange + 8
   if (sprintRoom && stamina > 45 && now >= memory.nextSprintAt) {
     memory.sprintUntil = now + 650
@@ -278,7 +279,7 @@ export function chooseBotIntent(observation, memory, now, random) {
   const pending = memory.attack
   if (canHunt && pending && (pending.mistaken || certain?.id === pending.id)) {
     const model = models.find(({ id }) => id === pending.id)
-    const range = pending.item === meleeItem ? meleeRange : equippedAttackRange(pending.item, here.area)
+    const range = pending.item === meleeItem ? meleeRange : equippedAttackRange(pending.item, here.area, undefined, here.mapId)
     if (model && readyItems.includes(pending.item) && attackIsClear(here, model, models, range)) {
       return continueAttack(memory, now)
     }
@@ -293,8 +294,8 @@ export function chooseBotIntent(observation, memory, now, random) {
   const threatened = heartbeat <= 700 && (!count || models.some((model) =>
     distance(here, model) <= 70 && (offensivePoses.has(model.pose) || (!crowdReacting && model.pose === 'sprint'))))
   if (now >= memory.nextEscapeAt && (threatened || penalized || smokeObscured)) {
-    const area = areas[here.area]
-    memory.escapeArea = here.area === 0 || (here.area < areas.length - 1 && area.right - here.x < here.x - area.left)
+    const area = areasFor(here.mapId)[here.area]
+    memory.escapeArea = here.area === 0 || (here.area < areasFor(here.mapId).length - 1 && area.right - here.x < here.x - area.left)
       ? here.area + 1 : here.area - 1
     memory.escapeUntil = now + 1800
     memory.nextEscapeAt = now + 6500
@@ -309,9 +310,9 @@ export function chooseBotIntent(observation, memory, now, random) {
 
   const lead = memory.lastSeen
   if (canHunt && lead?.until > now && lead.area === here.area && !count) {
-    const area = areas[here.area]
+    const area = areasFor(here.mapId)[here.area]
     if (lead.x - area.left < 25 && here.area > 0) return travelTo(here, here.area - 1)
-    if (area.right - lead.x < 25 && here.area < areas.length - 1) return travelTo(here, here.area + 1)
+    if (area.right - lead.x < 25 && here.area < areasFor(here.mapId).length - 1) return travelTo(here, here.area + 1)
     return { kind: 'move', point: constrain(area, lead.x, lead.y) }
   }
   const notice = target && observation.penaltyNotices.find(({ name }) => name === target.name)
@@ -321,7 +322,7 @@ export function chooseBotIntent(observation, memory, now, random) {
   if (canHunt && count) memory.watchUntil ??= now + (count === 1 ? 4250 : 1750)
   if (canHunt && now < memory.watchUntil) {
     if (possible && distance(here, possible) > 55) {
-      return { kind: 'move', point: constrain(areas[here.area], possible.x, possible.y) }
+      return { kind: 'move', point: constrain(areasFor(here.mapId)[here.area], possible.x, possible.y) }
     }
     return { kind: 'observe' }
   }
@@ -330,12 +331,19 @@ export function chooseBotIntent(observation, memory, now, random) {
 
 export function steerParkBot(actor, intent, elapsedMs) {
   const { point, sprint = false } = intent
-  const area = areas[actor.area]
+  const area = areasFor(actor.mapId)[actor.area]
   const pace = sprint && actor.stamina > 0 && !actor.exhausted ? sprintSpeed : walkSpeed
   const step = pace * elapsedMs / 1000 * (actor.poison ? poisonSpeedFactor : 1)
-  const tolerance = Math.max(2, step * 0.64)
-  const dx = point.x - actor.x
-  const dy = point.y - actor.y
+  const waypoint = area.walkable ? walkableWaypoint(area, actor, point) : point
+  const tolerance = waypoint === point ? Math.max(2, step * 0.64) : 0
+  const dx = waypoint.x - actor.x
+  const dy = waypoint.y - actor.y
+  if (area.walkable) {
+    const x = Math.abs(dx) > tolerance ? dx : 0
+    const y = Math.abs(dy) > tolerance ? dy : 0
+    const length = Math.max(1, Math.abs(x), Math.abs(y))
+    return { x: x / length, y: y / length, sprint }
+  }
   const x = Math.abs(dx) > tolerance ? Math.sign(dx) : 0
   const y = Math.abs(dy) > tolerance ? Math.sign(dy) : 0
   if (x) {

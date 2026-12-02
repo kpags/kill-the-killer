@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { areas, colors, constrain, groundRange, walkSpeed } from '../shared/park.js'
+import { areasFor, colors, constrain, randomGroundPoint, walkSpeed } from '../shared/park.js'
+import { moveWithinWalkable, walkableWaypoint } from '../shared/walkable.js'
 import { claimSeat } from './parkSeats.js'
 import { animationDuration, isLiving, isRockStunned, movementItemFactor, poisonSpeedFactor, screamPoses } from '../shared/combat.js'
 import { queueParkSound } from './parkSounds.js'
@@ -28,7 +29,7 @@ function randomTime(random, minimum, maximum) {
 
 export function spawnParkNpcs(game) {
   const { random } = game
-  for (const [areaIndex, area] of areas.entries()) {
+  for (const [areaIndex, area] of areasFor(game.mapId).entries()) {
     for (const [x, y, width, height] of area.crowds) {
       const count = 1 + Math.floor(random() * maxCrowdSize)
       const palette = [...colors]
@@ -38,6 +39,7 @@ export function spawnParkNpcs(game) {
         const [color] = palette.splice(Math.floor(random() * palette.length), 1)
         const actor = {
           id: randomUUID(),
+          mapId: game.mapId,
           area: areaIndex,
           color,
           ...constrain(area, x + (index + 0.5) * width / count, y + height * (index % 2 ? 0.65 : 0.4)),
@@ -63,15 +65,14 @@ export function spawnParkNpcs(game) {
 
 function spawnWalker(game, slot, direction) {
   const { random } = game
-  const area = areas[slot.area]
+  const area = areasFor(game.mapId)[slot.area]
   const x = direction > 0 ? area.left : area.right
-  const [top, bottom] = groundRange(area, x)
   const actor = {
     id: randomUUID(),
     area: slot.area,
+    mapId: game.mapId,
     color: pick(colors, random),
-    x,
-    y: top + random() * (bottom - top),
+    ...randomGroundPoint(area, random, x),
     facing: direction,
     pose: 'walk',
     mode: 'free',
@@ -80,6 +81,7 @@ function spawnWalker(game, slot, direction) {
   }
   slot.actor = actor
   slot.direction = direction
+  if (area.walkable) slot.routeY = actor.y
   slot.visit = random() < 0.3 ? chooseVisit(game, actor, area, direction) : null
   slot.resumeAt = null
   slot.respawnAt = null
@@ -100,13 +102,20 @@ function chooseVisit(game, actor, area, direction) {
 }
 
 function walkTo(actor, area, goal, distance, now) {
-  const dx = goal.x - actor.x
-  const dy = goal.y - actor.y
+  const target = area.walkable ? walkableWaypoint(area, actor, goal) : goal
+  const dx = target.x - actor.x
+  const dy = target.y - actor.y
   const length = Math.hypot(dx, dy)
-  if (!length) return true
+  if (!length) return target === goal
   if (actor.poison) distance *= poisonSpeedFactor
   distance *= movementItemFactor(actor, now)
   const fraction = Math.min(1, distance / length)
+  if (area.walkable) {
+    if (dx) actor.facing = Math.sign(dx)
+    const position = moveWithinWalkable(area, actor.x, actor.y, dx * fraction, dy * fraction)
+    Object.assign(actor, position)
+    return target === goal && Math.hypot(actor.x - goal.x, actor.y - goal.y) < 0.01
+  }
   const x = actor.x + dx * fraction
   const y = actor.y + dy * fraction
   const next = constrain(area, x, y)
@@ -141,7 +150,7 @@ function scheduleFoodVisits(game, now) {
   game.nextFoodVisitAt ??= now + foodVisitInterval
   if (now < game.nextFoodVisitAt) return
   game.nextFoodVisitAt = now + foodVisitInterval
-  for (const [areaIndex, area] of areas.entries()) {
+  for (const [areaIndex, area] of areasFor(game.mapId).entries()) {
     if (game.npcPanics.has(areaIndex)) continue
     const stores = area.spots.filter((spot) => spot.consumptionPose === 'consume' && foodStoreAvailable(game, areaIndex, spot.id))
     if (!stores.length) continue
@@ -164,7 +173,7 @@ function scheduleFoodVisits(game, now) {
 }
 
 function stepFoodVisit(game, actor, distance, now) {
-  const area = areas[actor.area]
+  const area = areasFor(game.mapId)[actor.area]
   const { point, origin, previous } = actor.foodVisit
   if (actor.mode === 'food-return') {
     if (walkTo(actor, area, origin, distance, now)) {
@@ -239,7 +248,7 @@ function retireNpc(game, actor, respawnAt) {
 }
 
 function startPanic(game, areaIndex, { startsAt, deathX }) {
-  const area = areas[areaIndex]
+  const area = areasFor(game.mapId)[areaIndex]
   const crowd = [...game.npcs.values()].filter((actor) => actor.area === areaIndex && isLiving(actor))
   if (crowd.length) queueParkSound(game, areaIndex, 'crowd-reaction')
   for (const actor of crowd) {
@@ -283,7 +292,7 @@ function stepPanic(game, areaIndex, panic, elapsedMs, now) {
     return
   }
 
-  const area = areas[areaIndex]
+  const area = areasFor(game.mapId)[areaIndex]
   let fleeing = false
   for (const actor of game.npcs.values()) {
     if (actor.area !== areaIndex || actor.mode !== 'panic' || !isLiving(actor)) continue
@@ -307,12 +316,12 @@ function spawnCrowdReplacement(game, pending) {
   const used = new Set([...game.npcs.values()]
     .filter((actor) => actor.crowd?.group === crowd.group).map((actor) => actor.color))
   const actor = {
-    id: randomUUID(), area, crowd, ...crowd.position,
+    id: randomUUID(), mapId: game.mapId, area, crowd, ...crowd.position,
     color: pick(colors.filter((color) => !used.has(color)), game.random),
     facing: crowd.facing, pose: 'idle',
   }
   if (returnFromEdge) {
-    const zone = areas[area]
+    const zone = areasFor(game.mapId)[area]
     const direction = pick(directions, game.random)
     const x = direction > 0 ? zone.left : zone.right
     Object.assign(actor, constrain(zone, x, crowd.position.y), {
@@ -341,7 +350,7 @@ export function stepParkNpcs(game, elapsedMs, now) {
   const distance = walkSpeed * elapsedMs / 1000
   for (const actor of game.npcs.values()) {
     if (!actor.arrival || !isLiving(actor) || isRockStunned(actor, now)) continue
-    if (!walkTo(actor, areas[actor.area], actor.arrival, distance, now)) continue
+    if (!walkTo(actor, areasFor(game.mapId)[actor.area], actor.arrival, distance, now)) continue
     actor.arrival = null
     updateConversation(game, actor.crowd.group)
   }
@@ -353,7 +362,7 @@ export function stepParkNpcs(game, elapsedMs, now) {
       continue
     }
     if (!isLiving(actor) || actor.foodVisit || isRockStunned(actor, now)) continue
-    const area = areas[slot.area]
+    const area = areasFor(game.mapId)[slot.area]
     if (slot.resumeAt !== null) {
       if (now < slot.resumeAt) continue
       Object.assign(actor, constrain(area, actor.x, actor.y))
@@ -366,7 +375,7 @@ export function stepParkNpcs(game, elapsedMs, now) {
     }
 
     const edge = slot.direction < 0 ? area.left : area.right
-    const destination = slot.visit?.point ?? constrain(area, edge, actor.y)
+    const destination = slot.visit?.point ?? constrain(area, edge, slot.routeY ?? actor.y)
     if (!walkTo(actor, area, destination, distance, now)) continue
     if (slot.visit) {
       startActivity(game, slot, now)

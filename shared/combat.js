@@ -1,10 +1,10 @@
 import atlases from '../assets/gameplay/atlases.json' with { type: 'json' }
 import { batItem, blowgunItem, inventory, inventoryCategory, itemCooldownMs, knifeItem, pistolItem, rockItem, spearItem } from './inventory.js'
-import { areas, constrain, metersToMapPixels } from './park.js'
+import { areasFor, constrain, metersToMapPixels } from './park.js'
 
 export { blowgunItem, itemCooldownMs, rockItem }
 export const attackRange = 20
-export const blowgunRange = (areaIndex) => (areas[areaIndex]?.width ?? 0) * 0.85
+export const blowgunRange = (areaIndex, mapId) => (areasFor(mapId)[areaIndex]?.width ?? 0) * 0.85
 export const blowgunCooldownMs = itemCooldownMs[blowgunItem]
 export const blowgunWindupMs = 250
 export const blowgunFlightMs = 120
@@ -28,13 +28,16 @@ export const poisonMs = 3000
 export const poisonBlinkMs = 200
 export const poisonSpeedFactor = 0.5
 export const deathFadeMs = 2000
+export const vehicleImpactHoldMs = 1000
+export const vehicleImpactFadeMs = 300
+export const bumpMomentumMs = 240
 export const respawnDelayMs = 5000
 export const stunMs = 3000
 export const targetSearchMs = 3000
 export const winnerDisplayMs = 3000
 export const screamPoses = ['scream-one', 'scream-two', 'scream-three']
 export const oneShotPoses = new Set(['kill', 'stab', 'bat-swing', 'punch', 'death', 'pre-stun', 'consume', 'drink', 'blowgun',
-  'pistol', 'head-hit', 'face-hit', 'throw'])
+  'pistol', 'head-hit', 'face-hit', 'throw', 'bump-back', 'bump-front'])
 export const killFlashMs = 420
 export const combatFeedbackMs = 1200
 export const npcPenaltyMs = 10_000
@@ -95,19 +98,19 @@ export function poisonBlink(actor, now, reducedMotion) {
     && (reducedMotion || Math.floor((now - actor.poisonedAt) / poisonBlinkMs) % 2 === 0))
 }
 
-export function equippedAttackRange(item, area, perks) {
-  if (item === blowgunItem) return blowgunRange(area)
+export function equippedAttackRange(item, area, perks, mapId) {
+  if (item === blowgunItem) return blowgunRange(area, mapId)
   if (item === rockItem) return rockRange
   if (item === pistolItem || item === spearItem) {
-    return (areas[area]?.width ?? 0) * Number.parseFloat(inventory[item].max_distance) / 100
+    return (areasFor(mapId)[area]?.width ?? 0) * Number.parseFloat(inventory[item].max_distance) / 100
   }
   if (inventoryCategory(item) !== 'melee') return 0
   if (perks?.includes('gomu_gomu')) return attackRange * 2.2
   return item === 'fist' ? attackRange : Number.parseFloat(inventory[item].max_distance)
 }
 
-export function equippedStunRange(item, area, perks) {
-  return equippedAttackRange(inventoryCategory(item) === 'melee' ? item : 'fist', area, perks)
+export function equippedStunRange(item, area, perks, mapId) {
+  return equippedAttackRange(inventoryCategory(item) === 'melee' ? item : 'fist', area, perks, mapId)
 }
 
 export function canKnifeTeleport(attacker, target) {
@@ -127,7 +130,7 @@ export function inAttackRange(actor, other, range = attackRange) {
 export function attackDistance(actor, other) {
   if (actor.area !== other.area) return Infinity
   // Seats can place a model outside the walkable ground. Measure from its approach point.
-  const area = areas[actor.area]
+  const area = areasFor(actor.mapId)[actor.area]
   const from = actor.pose === 'sit' ? constrain(area, actor.x, actor.y) : actor
   const to = other.pose === 'sit' ? constrain(area, other.x, other.y) : other
   return Math.hypot(from.x - to.x, from.y - to.y)
@@ -135,6 +138,6 @@ export function attackDistance(actor, other) {
 
 export function deathOpacity(actor, now) {
   return actor.life === 'dying'
-    ? Math.max(0, Math.min(1, (actor.vanishesAt - now) / deathFadeMs))
+    ? Math.max(0, Math.min(1, (actor.vanishesAt - now) / (actor.vehicleDeath ? vehicleImpactFadeMs : deathFadeMs)))
     : 1
 }

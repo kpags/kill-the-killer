@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { areas, colors, constrain, hidingPose, standingHeight } from '../shared/park.js'
+import { areas, colors, constrain, hidingPose, modelScaleAt, standingHeight } from '../shared/park.js'
+import city from '../data/maps/city.json' with { type: 'json' }
 import { animationDuration, blowgunFlightMs, blowgunItem, blowgunWindupMs, rockFlightMs, rockItem, rockWindupMs } from '../shared/combat.js'
 import { createParkSession, interactInPark, lockFiringRangeInPark, parkView, setParkInput,
   shootBasketballInPark, stepPark } from '../server/parkSession.js'
@@ -14,6 +15,27 @@ import { smokeItem } from '../shared/smoke.js'
 function roster(count = 2) {
   return Array.from({ length: count }, (_, index) => ({ id: String(index), isBot: index > 1 }))
 }
+
+test('City areas interpolate between their sidewalk scales and clamp beyond their anchors', () => {
+  const rows = {
+    cafe: [166, 259], bank: [183, 281], bus_stop: [199, 303],
+    police_station: [159, 275], art: [186, 287], trash: [122, 247],
+  }
+  assert.deepEqual(Object.keys(city.areas).sort(), Object.keys(rows).sort())
+  for (const [id, [far, near]] of Object.entries(rows)) {
+    const area = city.areas[id]
+    assert.equal(area.model_depth_scale.far.y, far)
+    assert.equal(area.model_depth_scale.near.y, near)
+    assert.equal(modelScaleAt(area, far - 20), 0.75)
+    assert.equal(modelScaleAt(area, (far + near) / 2), 0.875)
+    assert.equal(modelScaleAt(area, near + 20), 1)
+    assert.ok(Math.abs(modelScaleAt({ ...area, model_scale: 0.8 }, (far + near) / 2) - 0.7) < 1e-9)
+  }
+  const carpark = areas.find(({ id }) => id === 'carpark')
+  assert.equal(modelScaleAt(carpark, 235), 0.8)
+  const reversed = { far: { y: 250, scale: 0.75 }, near: { y: 150, scale: 1 } }
+  assert.equal(modelScaleAt({ ...carpark, model_depth_scale: reversed }, 210), 0.8)
+})
 
 function createEmptyPark(players) {
   const game = createParkSession(players)

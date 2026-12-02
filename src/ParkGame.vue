@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { areas, gameplayFeedbackMs } from '../shared/park.js'
+import { areasFor, gameplayFeedbackMs, modelScaleAt } from '../shared/park.js'
 import { combatCueFadeMs, equippedAttackRange, equippedStunRange, killFlashMs,
   poisonBlink, poisonBlinkMs, respawnFadeMs, skillHoldMs, victimCueFadeAt } from '../shared/combat.js'
 import { maxProfile, profileBarSize, profileBars, profileFill } from '../shared/profile.js'
@@ -29,6 +29,7 @@ import { flashbangFadeMs } from '../shared/smoke.js'
 const audioSettings = defineModel('audioSettings', { type: Object, required: true })
 const props = defineProps({
   state: Object,
+  mapId: { type: String, default: 'park' },
   playerId: { type: String, required: true },
   reconnecting: Boolean,
   screenBlocked: Boolean,
@@ -89,8 +90,8 @@ const touchLandscape = window.matchMedia('(hover: none) and (any-pointer: coarse
 const mobileLandscape = ref(touchLandscape.matches)
 const touchMelee = computed(() => mobileLandscape.value && inventory[equippedItem.value]?.type.sub === 'melee')
 const deployingUtility = computed(() => deployedUtilityIds.includes(equippedItem.value))
-const currentAttackRange = computed(() => equippedAttackRange(equippedItem.value, props.state?.area, props.state?.perks))
-const currentStunRange = computed(() => equippedStunRange(equippedItem.value, props.state?.area, props.state?.perks))
+const currentAttackRange = computed(() => equippedAttackRange(equippedItem.value, props.state?.area, props.state?.perks, props.mapId))
+const currentStunRange = computed(() => equippedStunRange(equippedItem.value, props.state?.area, props.state?.perks, props.mapId))
 const cooldownItems = Object.keys({ ...itemSkillCooldownMs, ...itemCooldownMs })
 const itemCooldownSweeps = reactive({})
 const skillCooldownSweeps = reactive({})
@@ -150,7 +151,8 @@ const controlsButton = ref(null)
 const settingsPanel = ref(null)
 const exiting = ref(false)
 const focusPanel = ref(null)
-const area = computed(() => areas[props.state?.area])
+const mapAreas = computed(() => areasFor(props.mapId))
+const area = computed(() => mapAreas.value[props.state?.area])
 const matchClock = computed(() => {
   const state = props.state
   if (!state || !Number.isFinite(state.matchEndsAt) || state.matchEnded) return null
@@ -536,7 +538,7 @@ function selectSpectatorArea(event) {
 }
 
 async function watchArea(nextArea) {
-  if (!props.state?.spectating || props.state.result || !areas[nextArea] || nextArea === props.state.area
+  if (!props.state?.spectating || props.state.result || !mapAreas.value[nextArea] || nextArea === props.state.area
     || activeCommand || pauseScreen.value || props.reconnecting) return
   activeCommand = true
   try {
@@ -885,14 +887,14 @@ onMounted(async () => {
   }, 80)
 
   try {
-    const [art] = await Promise.all([loadParkArt(), ...Object.values(victimCueArt).map((url) => {
+    const [art] = await Promise.all([loadParkArt(props.mapId), ...Object.values(victimCueArt).map((url) => {
       const image = new Image()
       image.src = url
       return image.decode()
     })])
     if (disposed) return
     purplePortrait.value = art['purple-idle'].image.toDataURL()
-    draw = createParkRenderer(canvas.value, art, props.getFireworksSceneTime)
+    draw = createParkRenderer(canvas.value, art, props.getFireworksSceneTime, mapAreas.value)
     artReady.value = true
     frameId = requestAnimationFrame(render)
   } catch {
@@ -918,6 +920,7 @@ function readState() {
   return {
     screen: 'park',
     playerId: props.playerId,
+    mapId: props.mapId,
     area: area.value?.id ?? null,
     artReady: artReady.value,
     stamina: stamina.value,
@@ -944,7 +947,7 @@ function readState() {
     result: props.state?.result,
     hoveredActorId,
     meleeTargetId: meleeTargetId.value,
-    modelScale: area.value?.modelScale,
+    modelScale: area.value && modelScaleAt(area.value, props.state?.actors.find(({ id }) => id === props.playerId)?.y ?? 0),
     pause: pauseScreen.value,
     actionsOpen: actionsOpen.value,
     stunTargetId: stunTargetId.value,
@@ -974,6 +977,7 @@ function readState() {
     hidingMs: props.state?.hidingMs,
     hidingCooldownMs: props.state?.hidingCooldownMs,
     actors: props.state?.actors ?? [],
+    vehicles: props.state?.vehicles ?? [],
     fadedForeground,
     reconnecting: props.reconnecting,
   }
@@ -1073,9 +1077,9 @@ defineExpose({ readState })
         class="park-penalty-feed" aria-label="Exposed locations">
         <ul role="log">
           <template v-if="!penaltyActive">
-            <li v-for="notice in state.penaltyNotices" :key="notice.id">{{ notice.name }} at {{ areas[notice.area].name }}</li>
+            <li v-for="notice in state.penaltyNotices" :key="notice.id">{{ notice.name }} at {{ mapAreas[notice.area].name }}</li>
           </template>
-          <li v-for="player in state.revealedPlayers" :key="player.id">{{ player.name }} revealed at {{ areas[player.area].name }}</li>
+          <li v-for="player in state.revealedPlayers" :key="player.id">{{ player.name }} revealed at {{ mapAreas[player.area].name }}</li>
         </ul>
       </aside>
       <div class="park-stage-notices">
@@ -1111,7 +1115,7 @@ defineExpose({ readState })
       </div>
       <section v-if="inspecting" ref="focusPanel" class="park-panel" tabindex="-1" :aria-label="spot.name">
         <h2>{{ spot.name }}</h2>
-        <p>{{ spot.effect }}</p>
+        <p>{{ spot.placeholder ? 'Coming soon.' : spot.effect }}</p>
         <button type="button" class="glass-button park-button" @click="interact">Close</button>
       </section>
       <div v-else-if="prompt && artReady" ref="overheadPrompt" class="park-prompt" :class="{ 'park-hidden': hidden }">
@@ -1122,7 +1126,7 @@ defineExpose({ readState })
         <label v-if="state.spectating" for="spectator-area">Watch area</label>
         <select v-if="state.spectating" id="spectator-area" :value="state.area" aria-keyshortcuts="ArrowLeft ArrowRight"
           :disabled="reconnecting || Boolean(pauseScreen)" @change="selectSpectatorArea">
-          <option v-for="(place, index) in areas" :key="place.id" :value="index">{{ place.name }}</option>
+          <option v-for="(place, index) in mapAreas" :key="place.id" :value="index">{{ place.name }}</option>
         </select>
         <span v-if="state.spectating && gameplayNotice" role="status">{{ gameplayNotice.text }}</span>
       </section>

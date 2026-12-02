@@ -1,5 +1,5 @@
 import { computed, onMounted, onUnmounted, watch } from 'vue'
-import { areas } from '../shared/park.js'
+import { areasFor } from '../shared/park.js'
 import { npcPenaltyMs } from '../shared/combat.js'
 import { smokeItem, tearGasItem } from '../shared/inventory.js'
 import { fireworksSceneTime } from './parkFireworks.js'
@@ -87,7 +87,7 @@ function takeNextTrack(playlist) {
 }
 
 export function useGameAudio(settings, menuActive, park) {
-  const parkArea = computed(() => menuActive.value ? null : park.value?.area)
+  const parkArea = computed(() => menuActive.value ? null : areasFor(park.value?.mapId)[park.value?.area])
   const winnerVisible = computed(() => !menuActive.value && Boolean(park.value?.result))
   const affectedCloud = computed(() => {
     if (menuActive.value || park.value?.matchEnded) return
@@ -173,7 +173,7 @@ export function useGameAudio(settings, menuActive, park) {
   }
 
   function syncAmbience() {
-    const area = areas[parkArea.value]?.art
+    const area = parkArea.value?.art
     if (area !== ambienceArea) {
       ambience.pause()
       if (ambience.hasAttribute('src')) {
@@ -208,7 +208,7 @@ export function useGameAudio(settings, menuActive, park) {
   function selectPlaylist() {
     stopCombatSounds()
     if (!menuActive.value) preloadCombatSounds()
-    const inPlayground = areas[parkArea.value]?.id === 'playground' && playground.tracks.length > 0
+    const inPlayground = parkArea.value?.id === 'playground' && playground.tracks.length > 0
     const background = menuActive.value ? menu : inPlayground && !winnerVisible.value ? playground : null
     const next = victory.current ? victory : background
     if (next === playlist) return

@@ -1,6 +1,7 @@
 import metadata from '../assets/gameplay/atlases.json'
-import { areas, designHeight, designWidth, gameplayFeedbackMs, hidingPose, standingHeight } from '../shared/park.js'
-import { blowgunTraceFadeMs, combatCueFadeMs, combatFeedbackDuration, combatPlaybackRate, deathOpacity, knifeBlinkOpacity,
+import { areas, areasFor, playableMapIds, designHeight, designWidth, gameplayFeedbackMs, hidingPose, modelScaleAt, standingHeight } from '../shared/park.js'
+import { vehiclePosition } from '../shared/cityTraffic.js'
+import { blowgunTraceFadeMs, bumpMomentumMs, combatCueFadeMs, combatFeedbackDuration, combatPlaybackRate, deathOpacity, knifeBlinkOpacity,
   knifeImpactMs, oneShotPoses,
   npcPenaltyMs, penaltyFadeMs, poisonBlink, rockSize, targetKilledSlideMs } from '../shared/combat.js'
 import { frameAt, hoverOpacity, pickModel } from './parkPicking.js'
@@ -12,7 +13,6 @@ const atlasScale = standingHeight / 120
 const crowdPlaybackRate = 0.8
 const footRow = 132
 const playerShadowColors = ['#ff7096', '#ffd568', '#8cefaf', '#74dfff', '#b69bff']
-const narrowSceneWidth = areas[0].width
 const narrowViewport = window.matchMedia('(max-width: 640px)')
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const feedbackColors = {
@@ -83,22 +83,23 @@ function paintFeedback(ctx, feedback, head, now, width) {
 }
 
 function paintRangedTraces(ctx, art, traces, now, area) {
-  const headHeight = blowgunHeadHeight * area.modelScale
-  const modelScale = atlasScale * area.modelScale
   for (const { from, to, startedAt, hitAt, itemId, shooterColor } of traces) {
     if (now < startedAt || now >= hitAt + blowgunTraceFadeMs) continue
+    const fromScale = modelScaleAt(area, from.y)
+    const toScale = modelScaleAt(area, to.y)
+    const modelScale = atlasScale * fromScale
     const phase = Math.min(1, (now - startedAt) / (hitAt - startedAt))
     const pistol = itemId === pistolItem
     const tail = pistol ? 0 : Math.max(0, phase - 0.38)
     const muzzle = pistol ? art[`${shooterColor}-pistol`]?.muzzle : null
-    const x = from.x + from.facing * (muzzle ? muzzle[0] * modelScale : Math.min(13 * area.modelScale, Math.abs(to.x - from.x) / 2))
-    const y = from.y + (muzzle ? muzzle[1] * modelScale : -headHeight)
+    const x = from.x + from.facing * (muzzle ? muzzle[0] * modelScale : Math.min(13 * fromScale, Math.abs(to.x - from.x) / 2))
+    const y = from.y + (muzzle ? muzzle[1] * modelScale : -blowgunHeadHeight * fromScale)
     const dx = to.x - x
-    const dy = to.y - headHeight - y
+    const dy = to.y - blowgunHeadHeight * toScale - y
     ctx.save()
     ctx.globalAlpha = 1 - Math.max(0, now - hitAt) / blowgunTraceFadeMs
     ctx.strokeStyle = pistol ? '#fff6d4' : '#ffdc88'
-    ctx.lineWidth = 2 * area.modelScale
+    ctx.lineWidth = 2 * fromScale
     ctx.lineCap = 'round'
     ctx.beginPath()
     ctx.moveTo(x + dx * tail, y + dy * tail)
@@ -158,29 +159,31 @@ function frontHand({ points, head }) {
 }
 
 function paintRockThrows(ctx, atlas, throws, now, area) {
-  const handHeight = standingHeight * area.modelScale * 0.67
   for (const { from, to, startedAt, hitAt } of throws) {
     if (now < startedAt || now >= hitAt) continue
+    const fromScale = modelScaleAt(area, from.y)
+    const toScale = modelScaleAt(area, to.y)
     const phase = (now - startedAt) / (hitAt - startedAt)
-    const fromX = from.x + from.facing * Math.min(14 * area.modelScale, Math.abs(to.x - from.x) / 2)
+    const fromX = from.x + from.facing * Math.min(14 * fromScale, Math.abs(to.x - from.x) / 2)
     const x = fromX + (to.x - fromX) * phase
-    const y = from.y + (to.y - from.y) * phase - handHeight - 22 * Math.sin(Math.PI * phase)
+    const handScale = fromScale + (toScale - fromScale) * phase
+    const y = from.y + (to.y - from.y) * phase - standingHeight * handScale * 0.67 - 22 * Math.sin(Math.PI * phase)
     paintFrame(ctx, atlas, frameAt(atlas, now - startedAt, true), x - rockSize / 2, y - rockSize / 2, rockSize, rockSize)
   }
 }
 
 function paintSpearThrows(ctx, atlas, throws, now, area) {
-  const handHeight = standingHeight * area.modelScale * 0.67
-  const headHeight = blowgunHeadHeight * area.modelScale
-  const scale = 64 * area.modelScale / Math.max(atlas.width, atlas.height)
   for (const { from, to, startedAt, hitAt } of throws) {
     if (now < startedAt || now >= hitAt) continue
+    const fromScale = modelScaleAt(area, from.y)
+    const toScale = modelScaleAt(area, to.y)
+    const scale = 64 * fromScale / Math.max(atlas.width, atlas.height)
     const age = now - startedAt
     const phase = age / (hitAt - startedAt)
-    const x = from.x + from.facing * Math.min(14 * area.modelScale, Math.abs(to.x - from.x) / 2)
-    const y = from.y - handHeight
+    const x = from.x + from.facing * Math.min(14 * fromScale, Math.abs(to.x - from.x) / 2)
+    const y = from.y - standingHeight * fromScale * 0.67
     const dx = to.x - x
-    const dy = to.y - headHeight - y
+    const dy = to.y - blowgunHeadHeight * toScale - y
     const frame = frameAt(atlas, age, true)
     const [tipX, tipY] = atlas.tips[frame]
     ctx.save()
@@ -330,8 +333,12 @@ function matchPurpleIdle(image) {
   return canvas
 }
 
-export async function loadParkArt() {
-  const entries = await Promise.all(Object.entries(metadata).map(async ([name, atlas]) => {
+export async function loadParkArt(mapId) {
+  const otherScenes = new Set(playableMapIds.filter((id) => id !== (mapId ?? 'park'))
+    .flatMap((id) => areasFor(id).map(({ art }) => art)))
+  const selectedArt = Object.entries(metadata).filter(([name]) => !otherScenes.has(name)
+    && (mapId === 'city' || (!name.startsWith('vehicle-') && !name.includes('-bump-'))))
+  const entries = await Promise.all(selectedArt.map(async ([name, atlas]) => {
     const image = new Image()
     image.src = atlasUrls[`../assets/gameplay/${name}.webp`]
     await image.decode()
@@ -345,7 +352,7 @@ export async function loadParkArt() {
   return Object.fromEntries(entries)
 }
 
-export function createParkRenderer(canvas, art, getFireworksSceneTime) {
+export function createParkRenderer(canvas, art, getFireworksSceneTime, mapAreas = areas) {
   const ctx = canvas.getContext('2d')
   const playerShadow = createPlayerShadow()
   const distortionCtx = document.createElement('canvas').getContext('2d')
@@ -359,7 +366,10 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
   sampleCanvas.width = 160
   sampleCanvas.height = 136
   const sampleCtx = sampleCanvas.getContext('2d', { willReadFrequently: true })
-  const foregroundPaths = areas.map((area) => area.foreground.map(polygon))
+  const foregroundLayers = mapAreas.map((area) => area.foreground.map((region) => ({
+    region, path: polygon(region), depth: Math.max(...region.map(([, y]) => y)),
+    left: Math.min(...region.map(([x]) => x)), right: Math.max(...region.map(([x]) => x)),
+  })))
   let visible = new Map()
   let lastArea = null
   let snapshot = null
@@ -456,11 +466,12 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     })
   }
 
-  function hidingPreview(area, actor, spotId, time, modelScale) {
+  function hidingPreview(area, actor, spotId, time) {
     const spot = area.spots.find(({ id, hiding }) => id === spotId && hiding)
     if (!spot) return null
 
     const [x, y, width, height] = spot.rect
+    const modelScale = atlasScale * modelScaleAt(area, y + height)
     const atlas = art[`${actor.color}-${hidingPose(area, spot)}`]
     const frame = frameAt(atlas, time)
     const shape = silhouette(atlas, frame)
@@ -479,15 +490,14 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     showPrompt = false, pointer = null, pickAttack = false, gameplayNotice = null, attackRange = 0, meleeTargetId = null,
     aimingKnife = false,
   }) {
-    const area = areas[state.area]
-    const modelScale = atlasScale * area.modelScale
+    const area = mapAreas[state.area]
     const ratio = Math.min(2, window.devicePixelRatio || 1)
     const width = Math.round(canvas.clientWidth * ratio)
     const height = Math.round(canvas.clientHeight * ratio)
     if (width < 1 || height < 1) return { faded: 0, head: null, hoveredId: null, attackId: null, serverNow: state.serverTime }
     if (canvas.width !== width) canvas.width = width
     if (canvas.height !== height) canvas.height = height
-    const viewWidth = state.spectating ? area.width : narrowViewport.matches ? narrowSceneWidth : designWidth
+    const viewWidth = state.spectating ? area.width : narrowViewport.matches ? mapAreas[0].width : designWidth
     const scale = Math.min(width / viewWidth, height / designHeight)
     const mapPixelsPerCssPixel = ratio / scale
     if (snapshot !== state) {
@@ -541,7 +551,8 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       const impactAge = serverNow - impact.startedAt
       const impactPose = impact.pose ?? 'head-hit'
       const impactAtlas = art[`${actor.color}-${impactPose}`]
-      const reacting = impactAge >= 0 && impactAge < impactAtlas.duration
+      const launch = actor.combat?.launchFrom
+      const reacting = !launch && impactAge >= 0 && impactAge < impactAtlas.duration
       const helmetReacting = !actor.combat && actor.helmetReaction?.endsAt > serverNow
       const pose = reacting ? impactPose : helmetReacting ? 'pre-stun' : actor.pose
       const isSeated = pose === 'sit'
@@ -553,9 +564,15 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       else if (helmetReacting) age = serverNow - actor.helmetReaction.startedAt
       else if (actor.actionStartedAt != null) age = serverNow - actor.actionStartedAt
       const frame = frameAt(atlas, age, actor.oneShot || oneShotPoses.has(pose))
-      const seatOffset = isSeated ? silhouette(atlas, frame).seatOffset * modelScale : 0
       const canInterpolate = previous && previous.pose !== 'sit' && !isSeated
         && !previous.combat && !actor.combat && previous.generation === actor.generation
+      const remainingMomentum = launch ? Math.max(0, 1 - Math.max(0, serverNow - actor.combat.startedAt) / bumpMomentumMs) ** 2 : 0
+      const renderedGroundY = launch ? actor.y + (launch.y - actor.y) * remainingMomentum
+        : canInterpolate ? previous.y + (actor.y - previous.y) * 0.42 : actor.y
+      const renderedX = launch ? actor.x + (launch.x - actor.x) * remainingMomentum
+        : canInterpolate ? previous.x + (actor.x - previous.x) * 0.42 : actor.x
+      const spriteScale = atlasScale * modelScaleAt(area, renderedGroundY)
+      const seatOffset = isSeated ? silhouette(atlas, frame).seatOffset * spriteScale : 0
       return {
         ...actor,
         facing: reacting ? impact.facing ?? actor.facing : actor.facing,
@@ -564,12 +581,13 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         poseTime,
         atlas,
         frame,
+        scale: spriteScale,
         seatOffset,
         groundX: actor.x,
         groundY: actor.y,
         opacity: deathOpacity(actor, serverNow) * knifeBlinkOpacity(actor.teleportBlinkAt, serverNow, reducedMotion.matches),
-        x: canInterpolate ? previous.x + (actor.x - previous.x) * 0.42 : actor.x,
-        y: canInterpolate ? previous.y + (actor.y - previous.y) * 0.42 : actor.y + seatOffset,
+        x: renderedX,
+        y: renderedGroundY + seatOffset,
       }
     })
     if (state.smokeOpaque) {
@@ -579,7 +597,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     actors.sort((first, second) => first.y - second.y)
     visible = new Map(actors.map((actor) => [actor.id, actor]))
     const local = state.actors.find((actor) => actor.id === playerId)
-    const preview = local?.hidden ? hidingPreview(area, local, state.spotId, time, modelScale) : null
+    const preview = local?.hidden ? hidingPreview(area, local, state.spotId, time) : null
     const player = preview ?? visible.get(playerId) ?? local
     const sceneWidth = area.width * scale
     const offsetX = sceneWidth > width
@@ -591,10 +609,10 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       y: (pointer.y * height / canvas.clientHeight - offsetY) / scale,
     } : null
     const canPick = attackRange > 0 || aimingKnife
-    const nextHovered = canPick ? pickModel(actors, local, worldPointer, modelScale, alphaAt,
+    const nextHovered = canPick ? pickModel(actors, local, worldPointer, atlasScale, alphaAt,
       hoveredId ? { id: hoveredId, contains: withinPose } : null, attackRange, aimingKnife) : null
     const attackId = pickAttack && canPick
-      ? pickModel(actors, local, worldPointer, modelScale, alphaAt, null, attackRange, aimingKnife) : null
+      ? pickModel(actors, local, worldPointer, atlasScale, alphaAt, null, attackRange, aimingKnife) : null
     if (hoveredId !== nextHovered) {
       hoveredId = nextHovered
       hoverStartedAt = time
@@ -614,15 +632,15 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     paintRangedTraces(ctx, art, state.blowgunTraces ?? [], serverNow, area)
 
     const instinctModels = state.instinctCues && new Map(state.instinctCues.map((cue) => [cue.id, cue]))
-    const shadowRadius = 19 * area.modelScale
-    const playerShadowRadius = 17 * area.modelScale
-    for (const actor of actors) {
-      const shadow = ctx.createRadialGradient(actor.x, 0, area.modelScale, actor.x, 0, shadowRadius)
+    function paintActor(actor) {
+      const modelScale = actor.scale / atlasScale
+      const shadowRadius = 19 * modelScale
+      const shadow = ctx.createRadialGradient(actor.x, 0, modelScale, actor.x, 0, shadowRadius)
       shadow.addColorStop(0, '#030611b8')
       shadow.addColorStop(1, '#03061100')
       ctx.save()
       ctx.globalAlpha = actor.opacity
-      ctx.translate(0, actor.y - actor.seatOffset + area.modelScale)
+      ctx.translate(0, actor.y - actor.seatOffset + modelScale)
       ctx.scale(1, 0.33)
       ctx.fillStyle = shadow
       ctx.fillRect(actor.x - shadowRadius, -shadowRadius, shadowRadius * 2, shadowRadius * 2)
@@ -632,23 +650,23 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         ctx.save()
         ctx.globalAlpha = actor.opacity
         ctx.filter = penaltyFilter
-        paintPlayerShadow(actor.x, actor.y + 3 * area.modelScale, playerShadowRadius)
+        paintPlayerShadow(actor.x, actor.y + 3 * modelScale, 17 * modelScale)
         ctx.restore()
       }
       ctx.save()
       ctx.globalAlpha = actor.opacity
       ctx.translate(actor.x, actor.y)
-      ctx.scale(actor.facing * modelScale, modelScale)
+      ctx.scale(actor.facing * actor.scale, actor.scale)
       const glowUntil = actor.id === playerId ? state.penaltyUntil : actor.penaltyGlowUntil
       if (glowUntil > serverNow) {
         ctx.filter = 'none'
-        paintPenaltyGlow(actor, penaltyGlowStrength(glowUntil, serverNow), penaltyOutlineWidth * mapPixelsPerCssPixel / modelScale)
+        paintPenaltyGlow(actor, penaltyGlowStrength(glowUntil, serverNow), penaltyOutlineWidth * mapPixelsPerCssPixel / actor.scale)
       }
-      if (actor.exposed) paintOutline(actor, '#ffd070', 3 * mapPixelsPerCssPixel / modelScale)
+      if (actor.exposed) paintOutline(actor, '#ffd070', 3 * mapPixelsPerCssPixel / actor.scale)
       if (actor.id === playerId) {
-        paintOutline(actor, playerOutlineColor, playerOutlineWidth * mapPixelsPerCssPixel / modelScale)
+        paintOutline(actor, playerOutlineColor, playerOutlineWidth * mapPixelsPerCssPixel / actor.scale)
       } else if (actor.id === meleeTargetId) {
-        paintOutline(actor, meleeOutlineColor, meleeOutlineWidth * mapPixelsPerCssPixel / modelScale)
+        paintOutline(actor, meleeOutlineColor, meleeOutlineWidth * mapPixelsPerCssPixel / actor.scale)
       }
       if (penaltyStrength && !(penaltyActive && actor.id === playerId)) {
         // Apply the color filter on a sprite-sized canvas to keep the fade responsive.
@@ -709,25 +727,24 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       ctx.restore()
       const impactAge = serverNow - actor.poisonedAt
       if (impactAge >= 0 && impactAge < blowgunImpactMs) {
-        paintBlowgunImpact(ctx, actor.x, actor.y, area.modelScale, impactAge)
+        paintBlowgunImpact(ctx, actor.x, actor.y, modelScale, impactAge)
       }
     }
 
-    if (state.rockThrows?.length) paintRockThrows(ctx, art['rock-projectile'], state.rockThrows, serverNow, area)
-    if (state.spearThrows?.length) paintSpearThrows(ctx, art['spear-projectile'], state.spearThrows, serverNow, area)
     let faded = 0
-    const silhouetteReach = 55 * area.modelScale
-    area.foreground.forEach((region, index) => {
-      const xMin = Math.min(...region.map(([x]) => x))
-      const xMax = Math.max(...region.map(([x]) => x))
-      const overlaps = actors.some((actor) => actor.x >= xMin - silhouetteReach && actor.x <= xMax + silhouetteReach
-        && silhouette(actor.atlas, actor.frame).points.some(([x, y]) => (
-          contains(region, actor.x + actor.facing * x * modelScale, actor.y + y * modelScale)
-        )))
+    function paintForeground({ region, path, depth, left, right }) {
+      const overlaps = actors.some((actor) => {
+        if (actor.y >= depth) return false
+        const reach = 55 * actor.scale / atlasScale
+        return actor.x >= left - reach && actor.x <= right + reach
+          && silhouette(actor.atlas, actor.frame).points.some(([x, y]) => (
+            contains(region, actor.x + actor.facing * x * actor.scale, actor.y + y * actor.scale)
+          ))
+      })
       ctx.save()
-      ctx.clip(foregroundPaths[state.area][index])
+      ctx.clip(path)
       if (overlaps) {
-        ctx.globalAlpha = 0.24
+        ctx.globalAlpha = 0.8
         faded++
       }
       if (penaltyStrength) {
@@ -737,12 +754,42 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
         paintFrame(ctx, scene, sceneFrame)
       }
       ctx.restore()
+    }
+
+    function paintVehicle({ atlas, x, y, width, age, facing }) {
+      const height = width * atlas.height / atlas.width
+      const frame = frameAt(atlas, age)
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(0, 0, area.width, area.height)
+      ctx.clip()
+      ctx.filter = penaltyFilter
+      ctx.translate(x, y)
+      ctx.scale(facing, 1)
+      paintFrame(ctx, atlas, frame, -width / 2, -height / 2, width, height)
+      ctx.restore()
+    }
+
+    const vehicles = (state.vehicles ?? []).flatMap((vehicle) => {
+      const position = vehiclePosition(area, vehicle, serverNow)
+      return position ? [{ ...position, depth: position.y, atlas: art[`vehicle-${vehicle.art}`] }] : []
     })
+    // At equal depths, paint the object first so feet on its front edge stay visible.
+    const layers = [...foregroundLayers[state.area], ...vehicles, ...actors.map((actor) => ({ depth: actor.y, actor }))]
+    layers.sort((first, second) => first.depth - second.depth)
+    for (const layer of layers) {
+      if (layer.actor) paintActor(layer.actor)
+      else if (layer.region) paintForeground(layer)
+      else paintVehicle(layer)
+    }
+
+    if (state.rockThrows?.length) paintRockThrows(ctx, art['rock-projectile'], state.rockThrows, serverNow, area)
+    if (state.spearThrows?.length) paintSpearThrows(ctx, art['spear-projectile'], state.spearThrows, serverNow, area)
     if (preview) {
       ctx.save()
       ctx.globalAlpha = 0.6
       ctx.filter = penaltyFilter
-      paintPlayerShadow(preview.x, preview.y + area.modelScale, playerShadowRadius * preview.scale / modelScale)
+      paintPlayerShadow(preview.x, preview.y + modelScaleAt(area, preview.y), 17 * preview.scale / atlasScale)
       ctx.globalAlpha = 0.45
       ctx.translate(preview.x, preview.y)
       ctx.scale(preview.facing * preview.scale, preview.scale)
@@ -754,7 +801,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       paintFrame(ctx, preview.atlas, preview.frame, -80, -footRow)
       ctx.restore()
     }
-    const revealed = state.xrayReveal && hidingPreview(area, state.xrayReveal, state.xrayReveal.spotId, time, modelScale)
+    const revealed = state.xrayReveal && hidingPreview(area, state.xrayReveal, state.xrayReveal.spotId, time)
     if (revealed) {
       ctx.save()
       ctx.globalAlpha = 0.65
@@ -772,7 +819,8 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
       paintFrame(ctx, atlas, frameAt(atlas, serverNow - startedAt, true), x - width / 2, y - height, width, height)
     }
 
-    function screenHead(subject, subjectScale = modelScale) {
+    function screenHead(subject) {
+      const subjectScale = subject.scale ?? atlasScale * modelScaleAt(area, subject.y)
       const atlas = subject.atlas ?? art[`${subject.color}-idle`]
       const headOffset = silhouette(atlas, subject.frame ?? 0).head
       return {
@@ -798,7 +846,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime) {
     }
     let head = null
     if (player && !state.smokeObscured && (showPrompt || feedback.length)) {
-      head = screenHead(player, preview?.scale)
+      head = screenHead(player)
     }
     let feedbackTop = null
     let notTargetFeedbackAt

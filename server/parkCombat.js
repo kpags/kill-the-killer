@@ -1,11 +1,13 @@
-import { areas, constrain, randomGroundPoint } from '../shared/park.js'
+import { areasFor, constrain, randomGroundPoint } from '../shared/park.js'
 import { animationDuration, batRevealMs, blowgunFlightMs, blowgunItem, canKnifeTeleport,
   blowgunTraceFadeMs, blowgunWindupMs, combatCueFadeMs, combatFeedbackDuration, deathFadeMs, equippedAttackRange, equippedStunRange,
   inAttackRange, isLiving,
   isRockStunned, isSurvivalContender, knifeSkillMeters, knifeTeleportBlinkMs, meleeSkillEffectMs, npcPenaltyMs,
   penaltyNoticeLimit, pistolShotAt, poisonMs,
   respawnDelayMs, rockFlightMs, rockItem, rockWindupMs,
-  skillHoldMs, spearFlightMs, spearSlowMs, stunMs, targetSearchMs, victimCueEndsAt } from '../shared/combat.js'
+  skillHoldMs, spearFlightMs, spearSlowMs, stunMs, targetSearchMs, vehicleImpactFadeMs, vehicleImpactHoldMs,
+  victimCueEndsAt } from '../shared/combat.js'
+import { moveWithinWalkable } from '../shared/walkable.js'
 import { adjustProfile, profileBarSize, profileKillAward } from '../shared/profile.js'
 import { queueNpcPanic } from './parkNpcs.js'
 import { finishHitmanMatch, resolveLastManStanding, resolveParkDeparture } from './parkMatch.js'
@@ -124,8 +126,26 @@ function beginCombat(actor, pose, now, { startedAt = now, endsAt = startedAt + a
 }
 
 function finishCombat(actor) {
-  Object.assign(actor, constrain(areas[actor.area], actor.x, actor.y))
+  Object.assign(actor, constrain(areasFor(actor.mapId)[actor.area], actor.x, actor.y))
   Object.assign(actor, { mode: 'free', pose: 'idle', combat: null, input: stopped })
+}
+
+function bumpInPark(actor, pose, dx, dy, now) {
+  const area = areasFor(actor.mapId)[actor.area]
+  const launchFrom = { x: actor.x, y: actor.y }
+  Object.assign(actor, moveWithinWalkable(area, actor.x, actor.y, dx, dy))
+  beginCombat(actor, pose, now, { endsAt: now + vehicleImpactHoldMs, launchFrom })
+}
+
+export function stumbleInPark(actor, dx, dy, now) {
+  const distance = Math.hypot(dx, dy)
+  bumpInPark(actor, 'bump-back', dx * 5 / distance, dy * 5 / distance, now)
+}
+
+export function hitByCityVehicle(game, actor, impact) {
+  const area = areasFor(actor.mapId)[actor.area]
+  Object.assign(actor, constrain(area, impact.x, impact.y))
+  killModel(game, actor, { vehicleDirection: impact.direction, killerName: 'a car...idiot' }, impact.at)
 }
 
 function rechargeItemSkill(actor, itemId, now) {
@@ -142,13 +162,15 @@ function activateMeleeKillSkill(actor, itemId, now) {
   else actor.batRevealUntil = now + batRevealMs
 }
 
-function killModel(game, victim, { actor, isTarget, killerName, killerColor, covert, itemId, gas = false, teleport = false }, now) {
+function killModel(game, victim, { actor, isTarget, killerName, killerColor, covert, itemId, gas = false, teleport = false,
+  vehicleDirection }, now) {
   const isNpc = game.npcs.has(victim.id)
   const hitman = game.modeId === 'Hitman'
   const accidentalTearGas = gas && !isTarget
   const temporaryGasDeath = accidentalTearGas && !hitman
-  const respawnAt = hitman ? now + respawnDelayMs : temporaryGasDeath ? now + tearGasAccidentalRespawnMs : null
-  if (!isNpc && hitman) victim.deaths++
+  const vehicleDeath = vehicleDirection != null
+  const respawnAt = hitman || vehicleDeath ? now + respawnDelayMs : temporaryGasDeath ? now + tearGasAccidentalRespawnMs : null
+  if (!isNpc && hitman && !vehicleDeath) victim.deaths++
   victim.poison = null
   victim.spearImpact = null
   victim.skillActivation = null
@@ -156,14 +178,20 @@ function killModel(game, victim, { actor, isTarget, killerName, killerColor, cov
   victim.teleportBlinkAt = undefined
   victim.knifeAttackAt = undefined
   if (itemId !== knifeItem || teleport) victim.knifeImpact = null
-  beginCombat(victim, 'death', now, { startedAt: victim.knifeImpact?.endsAt ?? now })
+  if (vehicleDeath) {
+    const pose = victim.facing === vehicleDirection ? 'bump-back' : 'bump-front'
+    bumpInPark(victim, pose, vehicleDirection * 24, 0, now)
+  } else {
+    beginCombat(victim, 'death', now, { startedAt: victim.knifeImpact?.endsAt ?? now })
+  }
   victim.gluttonyUntil = 0
   Object.assign(victim, {
     life: 'dying',
+    vehicleDeath,
     pistolImpactAt: itemId === pistolItem ? now : undefined,
-    vanishesAt: victim.combat.endsAt + deathFadeMs,
+    vanishesAt: victim.combat.endsAt + (vehicleDeath ? vehicleImpactFadeMs : deathFadeMs),
     respawnAt: isNpc ? null : respawnAt,
-    victimCue: !isNpc && !victim.isBot && (isTarget || gas || teleport) ? {
+    victimCue: !isNpc && !victim.isBot && (isTarget || gas || teleport || vehicleDeath) ? {
       kind: 'killed', startedAt: now, killerName,
       ...(accidentalTearGas && { accidentalTearGas: true }),
       ...(temporaryGasDeath && { holdUntil: respawnAt - combatCueFadeMs }),
@@ -193,7 +221,7 @@ function killModel(game, victim, { actor, isTarget, killerName, killerColor, cov
   }
   queueNpcPanic(game, victim, victim.combat.endsAt)
   if (!gas) resolveLastManStanding(game, now)
-  if (!isNpc && !game.result && !temporaryGasDeath) {
+  if (!isNpc && !game.result && !temporaryGasDeath && (!vehicleDeath || hitman)) {
     for (const hunter of game.players.values()) {
       if (isLiving(hunter) && game.targets.get(hunter.id) === victim.id) startTargetSearch(game, hunter, now, victim.id)
     }
@@ -414,7 +442,7 @@ function punchPlayer(game, actor, victim, now) {
   const defensive = game.targets.get(victim.id) === actor.id
   actor.facing = Math.sign(victim.x - actor.x) || actor.facing
   beginCombat(actor, 'punch', now)
-  if (!inAttackRange(actor, victim, equippedStunRange(actor.equippedItem, actor.area))) flashPerk(actor, 'gomu_gomu', now)
+  if (!inAttackRange(actor, victim, equippedStunRange(actor.equippedItem, actor.area, undefined, actor.mapId))) flashPerk(actor, 'gomu_gomu', now)
   if (dodgeAttack(game, victim, actor.id, now) || helmetBlocksStun(game, victim, actor.id, now)) return
   victim.facing = -actor.facing
   beginCombat(victim, 'pre-stun', now, { stun: defensive })
@@ -433,7 +461,7 @@ export function stunInPark(game, playerId, actorId, now) {
   if (blocked) return blocked
   const victim = attackVictim(game, actor, actorId)
   if (!victim) return 'That model is unavailable.'
-  const range = equippedStunRange(actor.equippedItem, actor.area, actor.perks)
+  const range = equippedStunRange(actor.equippedItem, actor.area, actor.perks, actor.mapId)
   if (!inAttackRange(actor, victim, range)) return `Move within ${range} pixels of that model.`
   if (game.npcs.has(victim.id)) {
     addCombatFeedback(actor, 'information', 'NPC', now, { subject: victim })
@@ -449,7 +477,7 @@ export function attackInPark(game, playerId, actorId, now, itemId, useSkill, all
   if (blocked) return blocked
   if (itemId !== undefined && itemId !== actor.equippedItem) return 'Equip that item first.'
   itemId = actor.equippedItem
-  const range = equippedAttackRange(itemId, actor.area, actor.perks)
+  const range = equippedAttackRange(itemId, actor.area, actor.perks, actor.mapId)
   if (!range) return 'That item cannot attack.'
   const visionBlocked = attackVisionBlock(game, actor, now)
   if (visionBlocked) return visionBlocked
@@ -495,7 +523,7 @@ export function attackInPark(game, playerId, actorId, now, itemId, useSkill, all
     queueParkSound(game, actor.area, 'butterfly-knife-used')
   }
   if (bat) queueParkSound(game, actor.area, 'spiked-bat-used')
-  if (!inAttackRange(actor, victim, equippedAttackRange(itemId, actor.area))) flashPerk(actor, 'gomu_gomu', now)
+  if (!inAttackRange(actor, victim, equippedAttackRange(itemId, actor.area, undefined, actor.mapId))) flashPerk(actor, 'gomu_gomu', now)
   if (dodgeAttack(game, victim, actor.id, now)) return
   if (knife) {
     victim.knifeHitAt = now
@@ -515,12 +543,14 @@ export function attackInPark(game, playerId, actorId, now, itemId, useSkill, all
 }
 
 function respawn(game, actor, now) {
+  const areas = areasFor(game.mapId)
   const area = Math.floor(game.random() * areas.length)
   releaseActivity(actor)
   Object.assign(actor, {
     area, ...randomGroundPoint(areas[area], game.random),
     life: 'alive', pose: 'idle', mode: 'free', combat: null, helmetReaction: null,
     vanishesAt: null, respawnAt: null, respawnedAt: now, stamina: 100, profile: profileBarSize, profileHideMs: 0,
+    vehicleDeath: false, stumbledPothole: null,
     recoveryMs: 0, exhausted: false, generation: (actor.generation ?? 0) + 1,
     gluttonyServings: 0, gluttonyUntil: 0, intimidatedUntil: 0, assassinRevealUntil: 0, perkUseUntil: {},
     fistSpeedUntil: 0, batRevealUntil: 0, spearSlowUntil: 0, spearImpact: null, pistolImpactAt: undefined,
@@ -549,7 +579,7 @@ function advanceKnifeTeleports(game, now) {
       continue
     }
     actor.facing = Math.sign(victim.x - actor.x) || actor.facing
-    Object.assign(actor, constrain(areas[actor.area], victim.x - actor.facing * 8, victim.y))
+    Object.assign(actor, constrain(areasFor(actor.mapId)[actor.area], victim.x - actor.facing * 8, victim.y))
     actor.teleportBlinkAt = now
     beginCombat(actor, 'stab', arrivesAt)
     actor.knifeAttackAt = now
@@ -628,6 +658,6 @@ export function advanceParkCombat(game, now) {
 export function spectateInPark(game, playerId, area) {
   const actor = game.players.get(playerId)
   if (game.modeId !== 'last_man_standing' || actor?.life !== 'eliminated') return 'You are not spectating.'
-  if (!Number.isInteger(area) || !areas[area]) return 'That area is unavailable.'
+  if (!Number.isInteger(area) || !areasFor(game.mapId)[area]) return 'That area is unavailable.'
   actor.spectatorArea = area
 }

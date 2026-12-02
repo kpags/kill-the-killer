@@ -41,6 +41,8 @@ POSES = {
     "death": (("death.gif",), 120),
     "pre-stun": (("pre-stun.gif",), 120),
     "stun": (("stun.gif",), 120),
+    "bump-back": (("bump/back.gif",), 120),
+    "bump-front": (("bump/front.gif",), 120),
 }
 
 
@@ -161,6 +163,7 @@ def actor_atlas(color, pose, sources, body_height):
     durations = []
     preserve_details = pose.startswith("phone-") or pose in {"blowgun", "pistol", "stab"}
     consumable = pose in {"consume", "drink"}
+    bump = pose.startswith("bump-")
     for source in sources:
         with Image.open(ASSETS / "stickmen" / color / source) as image:
             for frame in ImageSequence.Iterator(image):
@@ -191,6 +194,9 @@ def actor_atlas(color, pose, sources, body_height):
         anchor_x = None
         core_height = max(bottom - top for _, top, _, bottom in bounds)
         scale = body_height / core_height
+    if bump:
+        floor = bounds[0][3]
+        scale = min(scale, 156 / max(right - left for left, _, right, _ in bounds))
     result = []
     for index, (frame, (left, top, right, bottom), original) in enumerate(zip(frames, bounds, original_bounds)):
         model = frame.crop((left, top, right, bottom))
@@ -205,6 +211,9 @@ def actor_atlas(color, pose, sources, body_height):
         left_offset = round(80 - (anchor_x - left) * scale) if fixed_crop else (160 - model.width) // 2
         # Keep the lowest body pixel on the ground, including the fallen corpse.
         ground_offset = round((bottom - original[3]) * scale) if combat else 0
+        # The middle fall frames are airborne. The landing and hold sit at foot height.
+        if bump and 2 <= index <= 4:
+            ground_offset = min(0, round((bottom - floor) * scale))
         cell.paste(model, (left_offset, 132 - model.height + ground_offset))
         if flash and index == flash[0]:
             _, x, y = flash
@@ -217,14 +226,46 @@ def actor_atlas(color, pose, sources, body_height):
     return metadata
 
 
-def scene_atlas(folder):
+def scene_atlas(folder, name):
     with Image.open(folder / "template.gif") as image:
+        size = image.size
+        guide_path = folder / "guides.png"
+        if guide_path.is_file():
+            with Image.open(guide_path) as guide:
+                size = guide.size
         durations = []
         frames = []
         for frame in ImageSequence.Iterator(image):
             durations.append(max(40, frame.info.get("duration", 100)))
-            frames.append(frame.convert("RGBA"))
-    return atlas(folder.name, frames, durations)
+            frame = frame.convert("RGBA")
+            frames.append(frame if frame.size == size else frame.resize(size, Image.Resampling.LANCZOS))
+    return atlas(name, frames, durations)
+
+
+def vehicle_atlases():
+    metadata = {}
+    for path in sorted((ASSETS / "maps" / "city" / "vehicles").glob("*.gif")):
+        frames = []
+        durations = []
+        with Image.open(path) as image:
+            for source in ImageSequence.Iterator(image):
+                durations.append(source.info.get("duration", 100))
+                frame = source.convert("RGBA")
+                frame.thumbnail((360, 360), Image.Resampling.LANCZOS)
+                red, green, blue, alpha = frame.split()
+                brightness = ImageChops.lighter(ImageChops.lighter(red, green), blue)
+                # Remove the connected black backdrop while keeping dark parts of the car.
+                mask = ImageOps.expand(brightness.point(lambda value: 0 if value < 24 else 255), border=1)
+                ImageDraw.floodfill(mask, (0, 0), 128)
+                mask = mask.crop((1, 1, frame.width + 1, frame.height + 1))
+                frame.putalpha(ImageChops.darker(alpha, mask.point(lambda value: 0 if value == 128 else 255)))
+                frames.append(frame)
+        bounds = [frame.getbbox() for frame in frames]
+        crop = (min(box[0] for box in bounds), min(box[1] for box in bounds),
+                max(box[2] for box in bounds), max(box[3] for box in bounds))
+        name = f"vehicle-{path.stem}"
+        metadata[name] = atlas(name, [frame.crop(crop) for frame in frames], durations)
+    return metadata
 
 
 def smoke_atlases(item="smoke", tint=(237, 236, 238)):
@@ -322,19 +363,29 @@ def main():
     parser.add_argument("--spear", action="store_true", help="Update the spear projectile atlas in the existing manifest")
     parser.add_argument("--utility-effects", action="store_true", help="Update Tear Gas and Flashbang in the existing manifest")
     parser.add_argument("--stab-impact", action="store_true", help="Update the stab hand effect in the existing manifest")
+    parser.add_argument("--map", choices=("park", "city"), help="Update the selected map scene atlases")
+    parser.add_argument("--vehicles", action="store_true", help="Update the City vehicle atlases")
     args = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True)
-    incremental = args.poses or args.smoke or args.rock or args.spear or args.utility_effects or args.stab_impact
-    metadata = json.loads((OUTPUT / "atlases.json").read_text(encoding="utf-8")) if incremental else {
-        folder.name: scene_atlas(folder)
-        for folder in sorted((ASSETS / "maps" / "park").iterdir())
-        if folder.is_dir() and (folder / "template.gif").exists()
-    }
+    incremental = (args.poses or args.smoke or args.rock or args.spear or args.utility_effects
+                   or args.stab_impact or args.map or args.vehicles)
+    metadata = json.loads((OUTPUT / "atlases.json").read_text(encoding="utf-8")) if incremental else {}
+    scene_maps = [args.map] if args.map else []
+    if not incremental:
+        scene_maps = ["park", "city"]
+    for map_id in scene_maps:
+        for folder in sorted((ASSETS / "maps" / map_id).iterdir()):
+            if not (folder / "template.gif").is_file():
+                continue
+            name = folder.name if map_id == "park" else f"{map_id}-{folder.name}"
+            metadata[name] = scene_atlas(folder, name)
     for color in COLORS:
         for pose, (sources, body_height) in POSES.items():
             if incremental and pose not in (args.poses or ()):
                 continue
             metadata[f"{color}-{pose}"] = actor_atlas(color, pose, sources, body_height)
+    if args.vehicles or not incremental:
+        metadata.update(vehicle_atlases())
     if args.smoke or not incremental:
         metadata.update(smoke_atlases())
     if args.rock or not incremental:

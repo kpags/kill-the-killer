@@ -1,6 +1,6 @@
 import { hasPerk, xrayVisionPerk } from '../shared/perks.js'
 import { isLiving } from '../shared/combat.js'
-import { areas, metersToMapPixels } from '../shared/park.js'
+import { areasFor, metersToMapPixels } from '../shared/park.js'
 
 const xrayIntervalMs = 10_000
 
@@ -19,7 +19,7 @@ export function resetXray(actor, now) {
 export function checkXray(game, actor, now) {
   if (!hasPerk(actor, xrayVisionPerk)) return
   if (actor.xrayArea !== actor.area) resetXray(actor, now)
-  if (now < actor.xrayCheckAt || !areas[actor.area].spots.some(({ hiding }) => hiding)) return
+  if (now < actor.xrayCheckAt || !areasFor(actor.mapId)[actor.area].spots.some(({ hiding }) => hiding)) return
   actor.xrayCheckAt = now + xrayIntervalMs
   const hidden = [...game.players.values()].filter((other) => other !== actor && other.area === actor.area
     && isLiving(other) && other.mode === 'hide')

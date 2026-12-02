@@ -3,11 +3,19 @@
     "id": "city",
     "areas": {
         "cafe": {
+            "model_depth_scale": {
+                "far": { "y": 166, "scale": 0.75 },
+                "near": { "y": 259, "scale": 1.0 }
+            },
             "walking_npcs": 5,
             "cars": [1,2],
             "interactions": {}
         },
         "bank": {
+            "model_depth_scale": {
+                "far": { "y": 183, "scale": 0.75 },
+                "near": { "y": 281, "scale": 1.0 }
+            },
             "walking_npcs": 3,
             "cars": [1],
             "interactions": {
@@ -23,6 +31,10 @@
             }
         },
         "bus_stop":{
+            "model_depth_scale": {
+                "far": { "y": 199, "scale": 0.75 },
+                "near": { "y": 303, "scale": 1.0 }
+            },
             "walking_npcs": 4,
             "cars": [1, 2],
             "interactions": {
@@ -38,6 +50,10 @@
             }
         },
         "police_station": {
+            "model_depth_scale": {
+                "far": { "y": 159, "scale": 0.75 },
+                "near": { "y": 275, "scale": 1.0 }
+            },
             "walking_npcs": 2,
             "cars": [1, 2],
             "interactions": {
@@ -52,6 +68,7 @@
                 },
                 "B": {
                     "name": "Spawn Police",
+                    "placeholder": true,
                     "effect": "Spawn a police officer and chases the player that killed an NPC/Player in the area..",
                     "trigger": "player_killed_npc_or_player",
                     "chase_duration_in_seconds": 10,
@@ -64,11 +81,16 @@
             }
         },
         "art": {
+            "model_depth_scale": {
+                "far": { "y": 186, "scale": 0.75 },
+                "near": { "y": 287, "scale": 1.0 }
+            },
             "walking_npcs": 2,
             "cars": [1, 2],
             "interactions": {
                 "A": {
                     "name": "Art Painting",
+                    "placeholder": true,
                     "effect": "Players/NPCs can paint their own art.",
                     "type": {
                         "main": "activity",
@@ -78,6 +100,10 @@
             }
         },
         "trash": {
+            "model_depth_scale": {
+                "far": { "y": 122, "scale": 0.75 },
+                "near": { "y": 247, "scale": 1.0 }
+            },
             "walking_npcs": 2,
             "cars": [1, 2],
             "interactions": {

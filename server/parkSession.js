@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto'
-import { areas, colors, constrain, gameplayFeedbackMs, nearbySpot, randomGroundPoint, sprintSpeed, walkSpeed } from '../shared/park.js'
+import { areasFor, colors, constrain, gameplayFeedbackMs, nearbySpot, randomGroundPoint, sprintSpeed, transitionDepth, walkSpeed } from '../shared/park.js'
+import { moveWithinWalkable } from '../shared/walkable.js'
 import { spawnParkNpcs, stepParkNpcs } from './parkNpcs.js'
 import { claimSeat } from './parkSeats.js'
 import { animationDuration, combatFeedbackDuration, isLiving, isSurvivalContender, killFlashMs, knifeImpactMs, knifeTeleportBlinkMs,
@@ -7,7 +8,9 @@ import { animationDuration, combatFeedbackDuration, isLiving, isSurvivalContende
   respawnFadeMs, rockItem, stunMs, victimCueEndsAt } from '../shared/combat.js'
 import { smokeFadeMs } from '../shared/smoke.js'
 import { adjustProfile, hideProfileRate, hideTransitionMs, profileBarSize } from '../shared/profile.js'
-import { advanceParkCombat, attackInPark, equipParkItem, refreshParkTargets } from './parkCombat.js'
+import { advanceParkCombat, attackInPark, equipParkItem, hitByCityVehicle, refreshParkTargets, stumbleInPark } from './parkCombat.js'
+import { cityVehicleImpact, createCityTraffic, stepCityTraffic, visibleCityTraffic } from './cityTraffic.js'
+import { nearPothole, potholeStumble } from './cityPotholes.js'
 import { botDecisionMs, chooseBotIntent, createBotMemory, observeParkBot, randomBotLoadout, steerParkBot } from './parkBots.js'
 import { compareHitmanPlayers, hitmanStats, parkMatchMs } from './parkMatch.js'
 import { penaltySoundsFor } from './parkSounds.js'
@@ -27,7 +30,8 @@ const stopped = { x: 0, y: 0, sprint: false, until: 0 }
 const parkActions = ['phone', 'talk', 'dance', 'scream']
 const actionVariants = ['one', 'two', 'three']
 
-export function createParkSession(players, random = Math.random, modeId = 'last_man_standing', startedAt = 0) {
+export function createParkSession(players, random = Math.random, modeId = 'last_man_standing', startedAt = 0, mapId = 'park') {
+  const areas = areasFor(mapId)
   const palette = [...colors]
   const spawnAreas = areas.map((_, index) => index)
   const roster = new Map(players.map((player) => {
@@ -44,6 +48,7 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
       name: player.name,
       color,
       isBot: player.isBot,
+      mapId,
       perks,
       area,
       ...position,
@@ -83,7 +88,7 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
     targetOrder[other] = current
   }
   const game = {
-    players: roster, targetOrder, targets: new Map(), modeId,
+    mapId, players: roster, targetOrder, targets: new Map(), modeId,
     penaltyNotices: [], penaltySequence: 0,
     combatFeed: new Map(), combatFeedSequence: 0,
     soundEvents: new Map(),
@@ -99,6 +104,7 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
   for (const actor of roster.values()) resetXray(actor, startedAt)
   refreshParkTargets(game, 0, true)
   spawnParkNpcs(game)
+  if (mapId === 'city') game.traffic = createCityTraffic(areas, startedAt, random)
   return game
 }
 
@@ -125,7 +131,7 @@ function profileRate(game, actor, previous) {
   if (actor.mode === 'action' && actor.pose.startsWith('dance-') && nearbySpot(actor)?.type.sub === 'music') return 3
 
   const walking = actor.pose === 'walk' || actor.pose === 'sprint'
-  const range = profileRange * areas[actor.area].modelScale
+  const range = profileRange * areasFor(actor.mapId)[actor.area].modelScale
   let nearestBefore = Infinity
   let nearestAfter = Infinity
   for (const npc of game.npcs.values()) {
@@ -144,7 +150,7 @@ function profileRate(game, actor, previous) {
 }
 
 function endInteraction(actor, now) {
-  if (actor.mode === 'sit') Object.assign(actor, constrain(areas[actor.area], actor.x, actor.y))
+  if (actor.mode === 'sit') Object.assign(actor, constrain(areasFor(actor.mapId)[actor.area], actor.x, actor.y))
   recordHidingExit(actor, now)
   actor.mode = 'free'
   actor.pose = 'idle'
@@ -307,19 +313,43 @@ export function interactInPark(game, playerId, now) {
   }
 }
 
-function move(actor, dx, dy) {
+function move(actor, dx, dy, sprintFraction, now) {
+  const areas = areasFor(actor.mapId)
   const current = areas[actor.area]
   const x = actor.x + dx
   const y = actor.y + dy
-  const next = x < current.left && dx < 0 ? actor.area - 1
-    : x > current.right && dx > 0 ? actor.area + 1
-    : actor.area
-  if (next !== actor.area && areas[next]) {
+  const streetPosition = current.walkable ? moveWithinWalkable(current, actor.x, actor.y, dx, dy) : null
+  if (actor.stumbledPothole && !nearPothole(actor.stumbledPothole, actor)) actor.stumbledPothole = null
+  if (sprintFraction && current.potholes.length) {
+    const sprintEnd = sprintFraction === 1 ? streetPosition
+      : moveWithinWalkable(current, actor.x, actor.y, dx * sprintFraction, dy * sprintFraction)
+    const stumble = potholeStumble(current.potholes, actor, sprintEnd, actor.stumbledPothole)
+    if (stumble) {
+      actor.stumbledPothole = stumble.pothole
+      Object.assign(actor, constrain(current, stumble.point.x, stumble.point.y))
+      stumbleInPark(actor, dx, dy, now)
+      return true
+    }
+  }
+  const exit = x < current.left && dx < 0 ? 'left' : x > current.right && dx > 0 ? 'right' : null
+  if (exit && (!current.exits || current.exits[exit] != null) && (!streetPosition || streetPosition.x === current[exit])) {
+    const fromLeft = exit === 'right'
+    const next = actor.area + (fromLeft ? 1 : -1)
     const destination = areas[next]
-    const fromLeft = next > actor.area
-    Object.assign(actor, constrain(destination, fromLeft ? destination.left + 4 : destination.right - 4, y))
-    actor.area = next
-    return true
+    if (destination) {
+      const entryX = fromLeft ? destination.left + 4 : destination.right - 4
+      const exitX = current[exit]
+      const entryY = transitionDepth(current, destination, exitX, entryX, streetPosition?.y ?? y)
+      Object.assign(actor, constrain(destination, entryX, entryY))
+      actor.area = next
+      actor.stumbledPothole = null
+      return true
+    }
+  }
+  if (streetPosition) {
+    const moved = streetPosition.x !== actor.x || streetPosition.y !== actor.y
+    Object.assign(actor, streetPosition)
+    return moved
   }
   const position = constrain(current, x, y)
   if (Math.abs(position.y - actor.y) <= Math.abs(dy) + 0.01) {
@@ -334,6 +364,14 @@ function move(actor, dx, dy) {
   return moved
 }
 
+function checkCityVehicleImpact(game, actor, previous, elapsedMs, now) {
+  const route = game.traffic?.[actor.area]
+  if (!route) return
+  const sameArea = previous.area === actor.area
+  const impact = cityVehicleImpact(route, sameArea ? previous : actor, actor, now, sameArea ? elapsedMs : 0)
+  if (impact) hitByCityVehicle(game, actor, impact)
+}
+
 function stepParkBots(game, elapsedMs, now, respawned) {
   for (const actor of game.players.values()) {
     if (!actor.isBot) continue
@@ -342,7 +380,7 @@ function stepParkBots(game, elapsedMs, now, respawned) {
       continue
     }
     if (game.result) return
-    const memory = actor.botMemory ??= createBotMemory(now, game.random)
+    const memory = actor.botMemory ??= createBotMemory(now, game.random, actor.mapId)
     if (actor.combat || actor.mode === 'consume') {
       memory.attack = null
       memory.intent = null
@@ -378,11 +416,13 @@ function stepParkBots(game, elapsedMs, now, respawned) {
 
 export function stepPark(game, elapsedMs, now) {
   const respawned = advanceParkCombat(game, now)
+  if (game.traffic) stepCityTraffic(game.traffic, now, game.random, elapsedMs)
   if (game.smokeClouds.length) game.smokeClouds = game.smokeClouds.filter(({ endsAt }) => endsAt > now)
   if (game.flashbangs.length) game.flashbangs = game.flashbangs.filter(({ endsAt }) => endsAt > now)
   stepParkBots(game, elapsedMs, now, respawned)
   for (const actor of game.players.values()) {
     if (!isLiving(actor) || game.result || respawned.has(actor.id)) continue
+    const previous = { area: actor.area, x: actor.x, y: actor.y }
     if (actor.mode === 'basketball' || actor.mode === 'firing-range') {
       if (activityObscured(game, actor, now)) {
         endInteraction(actor, now)
@@ -399,9 +439,9 @@ export function stepPark(game, elapsedMs, now) {
     actor.profileHideMs -= hidingMs
     if (actor.combat) {
       adjustProfile(actor, hideProfileRate * hidingMs / 1000)
+      checkCityVehicleImpact(game, actor, previous, elapsedMs, now)
       continue
     }
-    const previous = { area: actor.area, x: actor.x, y: actor.y }
     const input = actor.input.until >= now ? actor.input : stopped
     if (actor.mode === 'action' && (input.x || input.y || input.sprint)) endInteraction(actor, now)
     const moving = Boolean(input.x || input.y) && actor.mode === 'free'
@@ -413,11 +453,13 @@ export function stepPark(game, elapsedMs, now) {
       spentMs = sprinting ? Math.min(elapsedMs, actor.stamina / sprintDrain) : 0
       const speedFactor = (actor.poison ? poisonSpeedFactor : 1) * (hasPerk(actor, 'roller_skates') ? 1.5 : 1)
         * movementItemFactor(actor, now)
-      const distance = speedFactor * (sprintSpeed * spentMs + walkSpeed * (elapsedMs - spentMs)) / 1000
+      const sprintDistance = sprintSpeed * spentMs
+      const travel = sprintDistance + walkSpeed * (elapsedMs - spentMs)
+      const distance = speedFactor * travel / 1000
       const magnitude = Math.hypot(input.x, input.y)
       if (input.x) actor.facing = Math.sign(input.x)
-      if (move(actor, distance * input.x / magnitude, distance * input.y / magnitude)) {
-        actor.pose = sprinting ? 'sprint' : 'walk'
+      if (move(actor, distance * input.x / magnitude, distance * input.y / magnitude, sprintDistance / travel, now)) {
+        if (!actor.combat) actor.pose = sprinting ? 'sprint' : 'walk'
       } else {
         actor.pose = 'idle'
         spentMs = 0
@@ -447,6 +489,7 @@ export function stepPark(game, elapsedMs, now) {
     const ordinaryMs = elapsedMs - hidingMs - sprintMs
     const profileChange = (profileRate(game, actor, previous) * ordinaryMs - 8 * sprintMs + hideProfileRate * hidingMs) / 1000
     adjustProfile(actor, profileChange)
+    checkCityVehicleImpact(game, actor, previous, elapsedMs, now)
   }
   if (!game.result) {
     for (const actor of game.players.values()) if (isLiving(actor)) checkXray(game, actor, now)
@@ -462,7 +505,7 @@ function heartbeatInterval(game, actor) {
       distance = Math.min(distance, Math.hypot(hunter.x - actor.x, hunter.y - actor.y))
     }
   }
-  if (Number.isFinite(distance)) return Math.round(500 + 1050 * Math.min(1, distance / areas[actor.area].width))
+  if (Number.isFinite(distance)) return Math.round(500 + 1050 * Math.min(1, distance / areasFor(actor.mapId)[actor.area].width))
 }
 
 function penaltyNoticesFor(game, actor, now) {
@@ -486,7 +529,7 @@ function instinctCues(game, viewer, target, visibleActors, smokeObscured) {
     const predator = predatorInstincts && other === target
     if (!prey && !predator) return []
     const distance = Math.hypot(viewer.x - other.x, viewer.y - other.y)
-    const intensity = 1 - Math.min(1, distance / areas[viewer.area].width)
+    const intensity = 1 - Math.min(1, distance / areasFor(viewer.mapId)[viewer.area].width)
     return [{ id: other.id, prey, predator, intensity }]
   })
 }
@@ -535,8 +578,10 @@ export function parkView(game, playerId, now) {
     ? actor.perks.filter((perk) => perk && (active[perk] || actor.perkUseUntil?.[perk] > now))
     : []
   return {
+    mapId: game.mapId,
     area,
     serverTime: now,
+    vehicles: visibleCityTraffic(game.traffic?.[area], now),
     crowdReacting: Boolean(game.npcPanics.get(area)?.hasWitnesses),
     heartbeatIntervalMs: heartbeatInterval(game, actor),
     perks: actor.perks,
@@ -620,12 +665,13 @@ export function parkView(game, playerId, now) {
     hidingMs: Math.ceil(Math.max(0, actor.hideUntil - now)),
     hidingCooldownMs: Math.max(0, Math.ceil(actor.hideReadyAt - now)),
     actors: actors.map(({ id, color, area: actorArea, x, y, facing, pose, mode, animationOffset, actionStartedAt,
-      life, combat, vanishesAt, generation, poison, spearImpact, pistolImpactAt, rockStunnedUntil, helmetReaction,
+      life, combat, vanishesAt, vehicleDeath, generation, poison, spearImpact, pistolImpactAt, rockStunnedUntil, helmetReaction,
       knifeAttackAt, knifeHitAt, knifeImpact, teleportBlinkAt,
       penaltyUntil: modelPenaltyUntil, assassinRevealUntil }) => ({
-      id, color, area: actorArea, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10,
+      id, color, area: actorArea, ...(id === playerId && { mapId: game.mapId }), x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10,
       facing, pose, hidden: mode === 'hide', animationOffset, life: life ?? 'alive',
-      combat: combat ? { startedAt: combat.startedAt, endsAt: combat.endsAt } : null,
+      combat: combat ? { startedAt: combat.startedAt, endsAt: combat.endsAt,
+        ...(combat.launchFrom && { launchFrom: combat.launchFrom }) } : null,
       actionStartedAt: actionStartedAt ?? undefined,
       oneShot: mode === 'panic' && actionStartedAt != null ? true : undefined,
       ...(modelPenaltyUntil > now ? { penaltyGlowUntil: modelPenaltyUntil } : {}),
@@ -642,7 +688,7 @@ export function parkView(game, playerId, now) {
       ...(rockStunnedUntil > now && (!life || life === 'alive') ? {
         pose: 'stun', groundPose: pose, combat: { startedAt: rockStunnedUntil - stunMs, endsAt: rockStunnedUntil }, oneShot: undefined,
       } : {}),
-      vanishesAt, generation: generation ?? 0,
+      vanishesAt, ...(vehicleDeath && { vehicleDeath }), generation: generation ?? 0,
     })),
   }
 }

@@ -3502,5 +3502,343 @@
       60,
       60
     ]
+  },
+  "city-1_cafe": {
+    "width": 553,
+    "height": 309,
+    "columns": 4,
+    "durations": [
+      160,
+      160,
+      160,
+      160,
+      160,
+      160,
+      160,
+      160,
+      160
+    ]
+  },
+  "city-2_bank": {
+    "width": 553,
+    "height": 308,
+    "columns": 4,
+    "durations": [
+      170,
+      170,
+      170,
+      170,
+      170,
+      170,
+      170,
+      170,
+      170
+    ]
+  },
+  "city-3_bus_stop": {
+    "width": 508,
+    "height": 336,
+    "columns": 4,
+    "durations": [
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180
+    ]
+  },
+  "city-4_police_station": {
+    "width": 508,
+    "height": 331,
+    "columns": 4,
+    "durations": [
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180
+    ]
+  },
+  "city-5_art": {
+    "width": 508,
+    "height": 337,
+    "columns": 4,
+    "durations": [
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180
+    ]
+  },
+  "city-6_trash": {
+    "width": 552,
+    "height": 309,
+    "columns": 4,
+    "durations": [
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180,
+      180
+    ]
+  },
+  "blue-bump-back": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "green-bump-back": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "orange-bump-back": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "purple-bump-back": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "red-bump-back": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "yellow-bump-back": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "vehicle-1_car_blue": {
+    "width": 345,
+    "height": 156,
+    "columns": 3,
+    "durations": [
+      100,
+      100,
+      100
+    ]
+  },
+  "vehicle-2_car_red": {
+    "width": 308,
+    "height": 153,
+    "columns": 3,
+    "durations": [
+      100,
+      100,
+      100
+    ]
+  },
+  "vehicle-3_car_yellow": {
+    "width": 316,
+    "height": 147,
+    "columns": 3,
+    "durations": [
+      100,
+      100,
+      100
+    ]
+  },
+  "vehicle-4_suv_blue": {
+    "width": 340,
+    "height": 166,
+    "columns": 3,
+    "durations": [
+      100,
+      100,
+      100
+    ]
+  },
+  "vehicle-5_suv_light_blue": {
+    "width": 324,
+    "height": 165,
+    "columns": 3,
+    "durations": [
+      100,
+      100,
+      100
+    ]
+  },
+  "blue-bump-front": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "green-bump-front": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "orange-bump-front": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "purple-bump-front": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "red-bump-front": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "yellow-bump-front": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
   }
 }

@@ -223,6 +223,7 @@ onUnmounted(() => {
     ref="game"
     v-model:audio-settings="audioSettings"
     :state="park"
+    :map-id="room.selectedMapId"
     :player-id="playerId"
     :reconnecting="reconnecting"
     :screen-blocked="Boolean(displayPrompt)"

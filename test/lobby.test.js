@@ -71,6 +71,34 @@ async function ready(client, playerId) {
   assert.equal((await client.command('set_ready', { playerId, ready: true })).error, undefined)
 }
 
+test('one server runs City and Park rooms independently and resumes City on reconnect', async (context) => {
+  const connect = await setup(context)
+  const cityHost = await connect()
+  const created = await cityHost.command('create')
+  assert.equal(created.room.selectedMapId, 'park')
+  const guest = await connect()
+  const joined = await guest.command('join', { code: created.room.code })
+  assert.equal((await cityHost.command('select_map', { mapId: 'city' })).error, undefined)
+  assert.equal((await cityHost.command('select_mode', { modeId: 'Hitman' })).error, undefined)
+  await ready(cityHost, created.playerId)
+  await ready(guest, joined.playerId)
+  assert.equal((await cityHost.command('start')).error, undefined)
+
+  const parkHost = await connect()
+  const park = await parkHost.command('create')
+  await ready(parkHost, park.playerId)
+  assert.equal((await parkHost.command('add_bot', { index: 1 })).error, undefined)
+  assert.equal((await parkHost.command('start')).error, undefined)
+  assert.equal((await parkHost.waitFor(({ state }) => state?.mapId)).state.mapId, 'park')
+  assert.equal((await guest.waitFor(({ state }) => state?.mapId)).state.mapId, 'city')
+  const replacement = await connect()
+  const resumed = await replacement.command('resume', { token: joined.token })
+  assert.equal(resumed.room.selectedMapId, 'city')
+  const { state } = await replacement.waitFor(({ state }) => state?.mapId)
+  assert.equal(state.mapId, 'city')
+  assert.equal(state.actors.find(({ id }) => id === joined.playerId).mapId, 'city')
+})
+
 test('only the host can kick another lobby player or bot and the kicked session cannot resume', { timeout: 5000 }, async (context) => {
   const connect = await setup(context)
   const host = await connect()

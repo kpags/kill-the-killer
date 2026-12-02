@@ -141,12 +141,24 @@ Each guide matches its own template's dimensions. The areas use different image 
 | Orange outlined box | An interaction spot. |
 | Grey outlined box | A hiding spot. |
 | Blue filled box | An NPC spawn spot for a small group or one NPC. |
-| Wavy grey line | An object or foreground area that becomes transparent when any part of a player or NPC model passes through it, keeping the model visible. |
+| Wavy grey line | A foreground object drawn at 80% opacity when it overlaps a model behind it. A player or NPC whose feet reach the object's front edge is drawn fully in front of it. |
 
 - **NPC spawn spots.** Each blue marker spawns one to three NPCs, chosen randomly. A lone NPC faces left or right at random and loops one randomly selected `phone_surfing` animation. Groups stand close together in distinct colors and loop all three talking clips. Two talkers always face each other. In groups of three, the outer two face inward and the middle talker faces left or right at random. Both animations play at 80% of their source speed.
 - **Hiding limit.** Players can stay in a hiding spot for up to 10 seconds. When the timer expires, the player automatically exits the spot. This prevents camping.
 - **Hiding cooldown.** Leaving hiding starts a five-second cooldown for that player across all hiding spots. It applies to manual exits, automatic exits, and exits caused by combat. The interaction prompt shows the remaining time near a hiding spot.
 - **Hiding preview.** Only the hiding player sees their translucent model inside the spot. The preview stands when the spot is taller than the area's standing model. It sits when the spot is the same height or shorter.
+
+## City
+
+- Choose **City** in the lobby to play Last Man Standing or Hitman. The areas progress from Café to Bank, Bus Stop, Police Station, Art, and Trash. Crossing the inner edge of a white guide strip takes the player to the neighboring area and preserves their position relative to the sidewalks and road.
+- Sidewalk A is in the foreground and Sidewalk B is across the road. Players can walk or sprint across both lanes. Lane 1 carries leftbound traffic and Lane 2 carries rightbound traffic.
+- Each City area uses the `cars` lane settings in `data/maps/city.json`. A burst of one to three vehicles spawns every randomly selected 10, 15, or 20 seconds. Spawns are staggered by at least 0.8 seconds, with at least 1.5 seconds between vehicles using the same lane. Traffic is shared by everyone in the area. Vehicles are fully opaque and hide whatever portion of a model they cover from the front.
+- A moving vehicle hits a player whose feet come within two map pixels of the horizontal centerline along the vehicle's length. Standing in its path or running into its front or side can trigger the hit. The impact knocks the model up to 24 map pixels in the vehicle's direction. The front or rear bump animation plays for nearby players, then fades after one second. The hit player sees the Killed animation with **By a car...idiot**. Traffic deaths respawn after five seconds in both modes and leave kills, deaths, and scores unchanged.
+- City uses the marked green regions for movement. Open sidewalks meet the road across the curbs. Unmarked gaps, including the space by the Bank stall and the gap between the Art sidewalks, block movement. NPCs and bots route around these gaps.
+- Each City area defines `model_depth_scale` in `data/maps/city.json`. The `far` and `near` anchors use the original guide's pixel rows at the road-facing sidewalk edges. Characters interpolate between `0.75` on Sidewalk B and `1.0` on Sidewalk A, multiplied by the area's `model_scale`. The renderer uses the same scale for the sprite, shadow, bench alignment, and pointer selection.
+- Players and bots spawn and respawn on sidewalks. Each blue marker spawns one to three crowd NPCs. The area's `walking_npcs` setting controls how many walkers can be active. Walkers enter from the sidewalk ends.
+- The Hotdog Stand and Taho stall use the existing food action. The Bus Stop bench seats four, and each Trash bench seats two. Press **E** or tap **Interact** at Art Painting or Spawn Police to open its **Coming soon** panel.
+- Potholes in Trash are passive. Walking over one is safe. Sprinting over one plays `bump/back.gif`, carries the player five map pixels forward in the sprint direction from the stumble point, and stops them for one second. The same pothole becomes active for that player again once they move clear of it.
 
 ## Park
 
@@ -172,7 +184,7 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - Players can walk and sprint across the six areas using keyboard or touch controls. Stamina regenerates outside active sprinting. On phones, the view follows the player through areas wider than the screen.
 - Use **E** or the touch **Interact** button near seats, speakers, and hiding spots. Seats use the sit pose and speakers use the dance animation. Interact again to stand, stop dancing, or exit hiding. Activity booths show information from the map data.
 - Food stores play the stickman's `1_consume.gif` once over 1.35 seconds. Drinks stores play `drink.gif` once over 0.72 seconds. Players in the same area see the animation. The player eating or drinking sees a two-second floating confirmation and can move or act again when the clip ends.
-- Speaker interactions loop all three dance clips in order until the player stops. Fountain's center bench fades when a model overlaps its wavy guide outline.
+- Speaker interactions loop all three dance clips in order until the player stops. Fountain's center bench fades when a model overlaps its wavy guide outline from behind.
 - Press **F** or tap **Actions** to open the six-slot wheel. **Phone**, **Talk**, **Dance**, and **Scream** each loop a randomly chosen clip until the player moves, interacts, chooses another action, or enters combat.
 - The bottom inventory bar shows the saved melee, ranged, and two utility slots in that order. Hover or touch and hold a slot to see its item name and effect. A thick yellow outline marks the equipped item. Players start with their first filled slot equipped.
 - Click or tap an inventory slot to equip its item. Desktop players can also use keys **1** through **4**, and mobile players can cycle items with the inventory arrows.
@@ -260,6 +272,20 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - Combat stamina deductions remain pending.
 
 ## Change log
+
+- 2026-12-02 — Reduced City vehicle size by 10%, made vehicles fully opaque over models behind them, and aligned collision with each vehicle's horizontal centerline.
+
+- 2026-12-02 — Added forward momentum to pothole stumbles and doubled City vehicle size. Added translucent vehicle overlaps, directional traffic deaths, and uncredited respawns.
+
+- 2026-12-02 — Added feet-based foreground layering, animated City traffic, and sprint-triggered pothole stumbles.
+
+- 2026-12-02 — Applied City’s revised walkable regions and increased foreground overlap opacity to 80%.
+
+- 2026-12-02 — Applied the marked City exits and foreground fade regions. Updated Art and Police Station from their revised templates and guides.
+
+- 2026-12-02 — Enabled City matches with six animated areas, pedestrian crossings, crowds, food stalls, benches, and text placeholders for new interactions.
+
+- 2026-12-02 — Added City sidewalk depth anchors and per-character perspective scaling in the gameplay renderer.
 
 - 2026-11-27 — Added a one-time victory track when the winner appears.
 

@@ -16,8 +16,9 @@ export function pickModel(actors, local, point, scale, alphaAt, retainedHover = 
   for (let index = actors.length - 1; index >= 0; index--) {
     const actor = actors[index]
     if (actor.hidden || actor.opacity <= 0) continue
-    const x = Math.floor((point.x - actor.x) / (actor.facing * scale) + 80)
-    const y = Math.floor((point.y - actor.y) / scale + 132)
+    const spriteScale = actor.scale ?? scale
+    const x = Math.floor((point.x - actor.x) / (actor.facing * spriteScale) + 80)
+    const y = Math.floor((point.y - actor.y) / spriteScale + 132)
     if (x < 0 || x >= 160) continue
     const opaque = y >= 0 && y < 136 && alphaAt(actor, x, y) > 100
     const retained = retainedHover?.id === actor.id

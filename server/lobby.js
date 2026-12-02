@@ -2,6 +2,7 @@ import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { WebSocket, WebSocketServer } from 'ws'
 import { capacity, compareMaps, normalizeInviteCode, normalizePlayerName, roomStartError } from '../shared/lobbyRules.js'
+import { playableMapIds } from '../shared/park.js'
 import { winnerDisplayMs } from '../shared/combat.js'
 import { createParkSession, interactInPark, lockFiringRangeInPark, parkView, playParkAction, setParkInput,
   shootBasketballInPark, stepPark, stopParkInput } from './parkSession.js'
@@ -198,7 +199,7 @@ export function createLobbyServer({
           code,
           hostId: null,
           selectedModeId: 'last_man_standing',
-          selectedMapId: availableMapIds[0] ?? null,
+          selectedMapId: availableMapIds.includes('park') ? 'park' : availableMapIds[0] ?? null,
           slots: Array(capacity).fill(null),
         }
         const hostPlayer = addHuman(socket, room, 0, message)
@@ -255,10 +256,10 @@ export function createLobbyServer({
     switch (type) {
       case 'start': {
         if (!isHost) return reject('Only the host can start.')
-        if (room.selectedMapId !== 'park') return reject('This map is unavailable for gameplay.')
+        if (!playableMapIds.includes(room.selectedMapId)) return reject('This map is unavailable for gameplay.')
         const startError = roomStartError(snapshot(room).slots)
         if (startError) return reject(startError)
-        room.game = createGame(room.slots.filter(Boolean), Math.random, room.selectedModeId, performance.now())
+        room.game = createGame(room.slots.filter(Boolean), Math.random, room.selectedModeId, performance.now(), room.selectedMapId)
         broadcast(room)
         broadcastPark(room)
         return result()

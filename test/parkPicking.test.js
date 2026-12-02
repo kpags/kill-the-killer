@@ -41,6 +41,15 @@ test('picking respects opaque pixels, mirrored/scaled sprites and authoritative 
   assert.equal(pickModel([actor], local, { x: 104, y: 274 }, 0.5, mask), null)
 })
 
+test('picking uses each visible sprite scale while attack range uses ground coordinates', () => {
+  const local = { id: 'self', area: 0, x: 120, y: 240, life: 'alive' }
+  const target = { id: 'target', area: 0, x: 120, y: 220, life: 'alive', facing: 1, opacity: 1, scale: 0.75 }
+  const head = (_, x, y) => x === 80 && y === 52 ? 255 : 0
+  assert.equal(pickModel([target], local, { x: 120, y: 160 }, 1, head), target.id)
+  assert.equal(pickModel([target], local, { x: 120, y: 140 }, 1, head), null)
+  assert.equal(pickModel([{ ...target, groundY: 219 }], local, { x: 120, y: 160 }, 1, head), null)
+})
+
 test('knife aiming can select a moving model at skill range and skips unavailable models', () => {
   const local = { id: 'self', area: 0, x: 100, y: 290, life: 'alive', facing: 1 }
   const actor = { ...local, id: 'npc', x: 215, pose: 'walk' }

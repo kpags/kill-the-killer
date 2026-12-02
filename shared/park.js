@@ -1,4 +1,7 @@
 import park from '../data/maps/park.json' with { type: 'json' }
+import city from '../data/maps/city.json' with { type: 'json' }
+import { cityGeometry } from './cityGeometry.js'
+import { constrainToWalkable, walkableRanges } from './walkable.js'
 
 export const colors = ['blue', 'green', 'orange', 'purple', 'red', 'yellow']
 export const designWidth = 719
@@ -13,7 +16,7 @@ const spotRange = 21
 const storePoses = { food: 'consume', drink: 'drink', drinks: 'drink' }
 
 // All geometry uses the corresponding guide image's original pixel coordinates.
-export const areas = [
+const parkGeometry = [
   {
     id: 'main', name: 'Main', art: '1_main', width: 507, height: 336,
     ground: [[1, 266], [490, 266], [490, 334], [1, 334]],
@@ -80,30 +83,63 @@ export const areas = [
       [[466, 306], [475, 292], [499, 281], [525, 276], [534, 286], [547, 266], [549, 267], [549, 306]],
     ],
   },
-].map((area) => {
-  const scale = park.areas[area.id].model_scale
-  const walkingNpcs = park.areas[area.id].walking_npcs
-  return {
-    ...area,
-    modelScale: Number.isFinite(scale) && scale > 0 ? scale : 1,
-    walkingNpcs: Number.isSafeInteger(walkingNpcs) && walkingNpcs > 0 ? walkingNpcs : 0,
-    left: Math.min(...area.ground.map(([x]) => x)) + edgePadding,
-    right: Math.max(...area.ground.map(([x]) => x)) - edgePadding,
-    spots: [
-      ...Object.entries(area.interactions ?? {}).map(([id, rect]) => spot(area, id, rect, false)),
-      ...Object.entries(area.hiding ?? {}).map(([id, rect]) => spot(area, id, rect, true)),
-    ],
-  }
-})
+]
 
-function spot(area, id, rect, hiding) {
+function prepareAreas(definition, geometry) {
+  return geometry.map((area) => {
+    const entry = definition.areas[area.id]
+    const { model_scale: scale, model_depth_scale, walking_npcs: walkingNpcs } = entry
+    const padding = area.curbs ? 4 : edgePadding
+    const interactions = Object.entries(area.interactions ?? {})
+      .map(([id, rect]) => spot(entry.interactions[id], id, rect, false))
+    const potholes = interactions.filter(({ type }) => type.main === 'obstacle' && type.sub === 'pothole')
+    return {
+      foreground: [],
+      ...area,
+      modelScale: Number.isFinite(scale) && scale > 0 ? scale : 1,
+      model_depth_scale,
+      walkingNpcs: Number.isSafeInteger(walkingNpcs) && walkingNpcs > 0 ? walkingNpcs : 0,
+      left: area.exits?.left ?? Math.min(...(area.walkable ?? area.ground).map(([x]) => x)) + padding,
+      right: area.exits?.right ?? (area.walkable
+        ? Math.max(...area.walkable.map(([, , right]) => right))
+        : Math.max(...area.ground.map(([x]) => x))) - padding,
+      spots: [
+        ...interactions.filter((interaction) => !potholes.includes(interaction)),
+        ...Object.entries(area.hiding ?? {}).map(([id, rect]) => spot(entry.hiding_spots[id], id, rect, true)),
+      ],
+      potholes,
+      trafficLanes: (entry.cars ?? []).filter((lane) => area.laneCenters?.[lane] != null),
+    }
+  })
+}
+
+export const areas = prepareAreas(park, parkGeometry)
+const mapAreas = new Map([['park', areas], ['city', prepareAreas(city, cityGeometry)]])
+export const playableMapIds = [...mapAreas.keys()]
+export const areasFor = (mapId) => mapAreas.get(mapId) ?? areas
+
+export function modelScaleAt({ model_scale, modelScale = model_scale ?? 1, model_depth_scale: depth }, y) {
+  if (!depth) return modelScale
+  const { far, near } = depth
+  if (!Number.isFinite(far?.y) || !Number.isFinite(near?.y) || near.y <= far.y
+    || !Number.isFinite(far.scale) || far.scale <= 0 || !Number.isFinite(near.scale) || near.scale < far.scale) {
+    return modelScale
+  }
+  const fraction = Math.max(0, Math.min(1, (y - far.y) / (near.y - far.y)))
+  return modelScale * (far.scale + (near.scale - far.scale) * fraction)
+}
+
+function spot(entry, id, rect, hiding) {
   const [, y, , height] = rect
-  const entry = park.areas[area.id][hiding ? 'hiding_spots' : 'interactions'][id]
   const consumptionPose = entry.type.main === 'store' ? storePoses[entry.type.sub] : undefined
   return { id: `${hiding ? 'hide' : 'interact'}-${id}`, rect, y: y + height, hiding, consumptionPose, ...entry }
 }
 
 export function groundRange(area, x) {
+  if (area.walkable) {
+    const ranges = walkableRanges(area, x)
+    return [ranges[0][0], ranges.at(-1)[1]]
+  }
   const intersections = area.ground.flatMap(([ax, ay], index) => {
     const [bx, by] = area.ground[(index + 1) % area.ground.length]
     return (x >= Math.min(ax, bx) && x < Math.max(ax, bx))
@@ -114,23 +150,52 @@ export function groundRange(area, x) {
 }
 
 export function constrain(area, x, y) {
+  if (area.walkable) return constrainToWalkable(area, x, y)
   x = Math.max(area.left, Math.min(area.right, x))
   const [top, bottom] = groundRange(area, x)
   return { x, y: Math.max(top, Math.min(bottom, y)) }
 }
 
-export function randomGroundPoint(area, random) {
-  const x = area.left + random() * (area.right - area.left)
+function streetBounds(area, x) {
+  const [top, bottom] = groundRange(area, x)
+  const [far, near] = area.curbs
+  return [top, far, near, bottom]
+}
+
+export function transitionDepth(from, to, fromX, toX, y) {
+  if (!from.curbs || !to.curbs) return y
+  const source = streetBounds(from, fromX)
+  const destination = streetBounds(to, toX)
+  const index = y <= source[1] ? 0 : y <= source[2] ? 1 : 2
+  const progress = Math.max(0, Math.min(1, (y - source[index]) / (source[index + 1] - source[index])))
+  return destination[index] + (destination[index + 1] - destination[index]) * progress
+}
+
+export function randomGroundPoint(area, random, x = area.left + random() * (area.right - area.left)) {
+  if (area.walkable) {
+    const ranges = walkableRanges(area, x)
+    const [far, near] = area.curbs
+    const sidewalks = ranges.flatMap(([top, bottom]) => {
+      const bands = []
+      if (top < far) bands.push([top, Math.min(bottom, far)])
+      if (bottom > near) bands.push([Math.max(top, near), bottom])
+      return bands
+    })
+    const options = sidewalks.length ? sidewalks : ranges
+    const [top, bottom] = options[Math.floor(random() * options.length)]
+    return { x, y: top + random() * (bottom - top) }
+  }
   const [top, bottom] = groundRange(area, x)
   return { x, y: top + random() * (bottom - top) }
 }
 
 export function hidingPose(area, spot) {
-  return spot.rect[3] > standingHeight * area.modelScale ? 'idle' : 'sit'
+  const [, top, , height] = spot.rect
+  return height > standingHeight * modelScaleAt(area, top + height) ? 'idle' : 'sit'
 }
 
 export function nearbySpot(actor) {
-  const area = areas[actor.area]
+  const area = areasFor(actor.mapId)[actor.area]
   let match
   let nearest = spotRange
   for (const spot of area.spots) {
