@@ -1,13 +1,12 @@
 import { createServer } from 'node:http'
-import { formatSessionCookie, hashPassword, hashToken, newToken, normalizeEmail, readSessionCookie,
-  resetLifetimeMs, sessionSeconds, validPassword, validToken, validUsername, verifyPassword } from './security.js'
+import { formatSessionCookie, hashPassword, hashToken, newAccountKey, newToken, normalizeAccountKey,
+  normalizeEmail, readSessionCookie, sessionSeconds, validPassword, validUsername, verifyPassword } from './security.js'
 
 const invalidCredentials = 'Invalid username or password.'
-const invalidReset = 'This password reset link is invalid or expired.'
-const recoveryMessage = 'If an account uses that email, a password reset link will be sent.'
+const invalidReset = 'The email or recovery key is incorrect.'
 const bodyLimit = 16 * 1024
 const rateWindowMs = 15 * 60 * 1000
-const limits = { register: 8, login: 30, 'forgot-password': 10, 'reset-password': 20 }
+const limits = { register: 8, login: 30, 'reset-password': 20 }
 
 class RequestError extends Error {
   constructor(status, message) {
@@ -50,7 +49,7 @@ function validateNewPassword(password, confirmPassword) {
   if (password !== confirmPassword) throw new RequestError(400, 'The passwords do not match.')
 }
 
-export function createAuthServer({ accounts, appOrigin, sendResetEmail, logger = console }) {
+export function createAuthServer({ accounts, appOrigin, logger = console }) {
   const attempts = new Map()
   const secureCookie = new URL(appOrigin).protocol === 'https:'
   let activeHashes = 0
@@ -75,18 +74,6 @@ export function createAuthServer({ accounts, appOrigin, sendResetEmail, logger =
     }
   }
 
-  async function issueReset(email) {
-    const token = newToken()
-    const digest = hashToken(token)
-    try {
-      if (!await accounts.createReset(email, digest, new Date(Date.now() + resetLifetimeMs))) return
-      await sendResetEmail(email, new URL('/#reset=' + token, appOrigin).href)
-    } catch {
-      logger.error('Password reset delivery failed.')
-      await accounts.deleteReset(digest).catch(() => {})
-    }
-  }
-
   async function register(response, body) {
     const { username, password, confirmPassword } = body
     const email = normalizeEmail(body.email)
@@ -94,13 +81,14 @@ export function createAuthServer({ accounts, appOrigin, sendResetEmail, logger =
     if (!email) throw new RequestError(400, 'Enter a valid email address.')
     validateNewPassword(password, confirmPassword)
     const passwordHash = await passwordWork(() => hashPassword(password))
+    const accountKey = newAccountKey()
     try {
-      await accounts.register(username, email, passwordHash)
+      await accounts.register(username, email, passwordHash, hashToken(accountKey))
     } catch (error) {
       if (error.code === '23505') throw new RequestError(409, 'That username or email is already in use.')
       throw error
     }
-    send(response, 201, { message: 'Account created. You can now log in.' })
+    send(response, 201, { accountKey })
   }
 
   async function login(response, body, previousToken, client) {
@@ -114,9 +102,12 @@ export function createAuthServer({ accounts, appOrigin, sendResetEmail, logger =
     if (!verified || !user) throw new RequestError(401, invalidCredentials)
     const token = newToken()
     const expiresAt = new Date(Date.now() + sessionSeconds * 1000)
-    if (!await accounts.createSession(user, hashToken(token), expiresAt)) throw new RequestError(401, invalidCredentials)
-    if (previousToken) await accounts.deleteSession(hashToken(previousToken))
-    send(response, 200, { user: { id: user.id, username: user.username }, expiresAt },
+    const accountKey = newAccountKey()
+    const session = await accounts.createSession(user, hashToken(token), expiresAt, hashToken(accountKey),
+      previousToken && hashToken(previousToken))
+    if (!session) throw new RequestError(401, invalidCredentials)
+    send(response, 200, { user: { id: user.id, username: user.username }, expiresAt,
+      ...(session.keyIssued ? { accountKey } : {}) },
       { 'Set-Cookie': formatSessionCookie(token, secureCookie) })
   }
 
@@ -154,16 +145,15 @@ export function createAuthServer({ accounts, appOrigin, sendResetEmail, logger =
     if (action === 'login') return login(response, body, token, client)
     const email = normalizeEmail(body.email)
     if (!email) throw new RequestError(400, 'Enter a valid email address.')
-    if (action === 'forgot-password') {
-      send(response, 202, { message: recoveryMessage })
-      if (canAttempt(`reset-email:${email}`, 3)) void issueReset(email)
-      return
-    }
-    if (!validToken(body.token)) throw new RequestError(400, invalidReset)
+    const accountKey = normalizeAccountKey(body.accountKey)
+    if (!accountKey) throw new RequestError(400, invalidReset)
     validateNewPassword(body.password, body.confirmPassword)
     const passwordHash = await passwordWork(() => hashPassword(body.password))
-    if (!await accounts.completeReset(email, hashToken(body.token), passwordHash)) throw new RequestError(400, invalidReset)
-    send(response, 200, { message: 'Password updated. Log in with your new password.' },
+    const replacement = newAccountKey()
+    if (!await accounts.completeReset(email, hashToken(accountKey), passwordHash, hashToken(replacement))) {
+      throw new RequestError(400, invalidReset)
+    }
+    send(response, 200, { accountKey: replacement },
       { 'Set-Cookie': formatSessionCookie(null, secureCookie) })
   }
 

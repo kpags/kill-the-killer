@@ -12,7 +12,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "nodemailer": "10.6.2",
     "pg": "8.23.1",
     "vue": "3.5.44",
     "vue-sonner": "2.0.9",

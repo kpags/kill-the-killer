@@ -8,11 +8,13 @@ Start Docker Desktop or another Docker engine with Compose. Copy `.env.sample` t
 docker compose up --build --wait
 ```
 
-Open `http://localhost:8080` and create an account. After logging in, use **Play** to create a room or **Join Room** to enter an invite code. To test password recovery locally, request a link and read it with `docker compose logs backend`.
+Open `http://localhost:8080` and create an account. Save the recovery key shown after signup. Players with existing accounts will see their first key after their next successful login. To change a forgotten password, enter the account email and recovery key in **Forgot Password**. Each successful reset signs out existing sessions and displays a replacement key to save.
+
+After logging in, use **Play** to create a room or **Join Room** to enter an invite code.
 
 Nginx serves the frontend and proxies `/api/` and `/ws` on the same origin. The Node API applies PostgreSQL migrations on startup. Accounts and sessions persist in the `postgres-data` volume. Live rooms are held in memory and end when the WebSocket process restarts.
 
-For hosting, terminate HTTPS at a reverse proxy in front of the frontend port. Preserve the browser's `Host` header and WebSocket upgrade headers. Set `APP_ENV=production`, `APP_ORIGIN` to the public HTTPS origin, and `MAIL_MODE=smtp` with your provider's `SMTP_URL` and `SMTP_FROM`. Use database credentials specific to the deployment and update `DATABASE_URL` to match.
+For hosting, terminate HTTPS at a reverse proxy in front of the frontend port. Preserve the browser's `Host` header and WebSocket upgrade headers. Set `APP_ENV=production` and set `APP_ORIGIN` to the public HTTPS origin. Use database credentials specific to the deployment and update `DATABASE_URL` to match.
 
 For development with separate Node processes, point `DATABASE_URL` at a PostgreSQL instance reachable from the host. Set `APP_ORIGIN=http://localhost:5173` for the API and use `AUTH_API_ORIGIN=http://127.0.0.1:3000` for the WebSocket server. Vite proxies the API and WebSocket routes while you run `npm run dev`, `npm run backend`, and `npm run server` in separate terminals. The Node entry points can also load variables from `.env` using `node --env-file=.env backend/index.js` and `node --env-file=.env server/index.js`.
 

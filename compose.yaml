@@ -47,9 +47,6 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8080}
       APP_ENV: ${APP_ENV:-development}
-      MAIL_MODE: ${MAIL_MODE:-}
-      SMTP_URL: ${SMTP_URL:-}
-      SMTP_FROM: ${SMTP_FROM:-}
     depends_on:
       postgres:
         condition: service_healthy

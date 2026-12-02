@@ -1,45 +1,38 @@
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { toast } from 'vue-sonner'
 import { accountRequest } from './accountApi.js'
 import PasswordField from './PasswordField.vue'
 
-const props = defineProps({ resetToken: { type: String, default: '' } })
-const emit = defineEmits(['login', 'leave-reset'])
-const mode = ref(props.resetToken ? 'reset' : 'login')
+const emit = defineEmits(['login', 'show-key'])
+const mode = ref('login')
 const heading = ref(null)
 const username = ref('')
 const email = ref('')
+const accountKey = ref('')
 const password = ref('')
 const confirmPassword = ref('')
 const pending = ref(false)
-const notice = ref('')
 const formToast = { id: 'account-form' }
-const titles = { login: 'Log in', register: 'Create Account', forgot: 'Forgot Password', reset: 'Reset Password' }
-const labels = { ...titles, forgot: 'Send reset link', reset: 'Save password' }
-const endpoints = { login: 'login', register: 'register', forgot: 'forgot-password', reset: 'reset-password' }
+const titles = { login: 'Log in', register: 'Create Account', forgot: 'Forgot Password' }
+const labels = { ...titles, forgot: 'Save password' }
+const endpoints = { login: 'login', register: 'register', forgot: 'reset-password' }
 const hasUsername = computed(() => mode.value === 'login' || mode.value === 'register')
-const hasConfirmation = computed(() => mode.value === 'register' || mode.value === 'reset')
+const hasConfirmation = computed(() => mode.value !== 'login')
 
 async function changeForm(next) {
   if (pending.value) return
-  if (mode.value === 'reset' && next !== 'reset') emit('leave-reset', false)
   mode.value = next
+  accountKey.value = ''
   password.value = ''
   confirmPassword.value = ''
   toast.dismiss(formToast.id)
-  notice.value = ''
   await nextTick()
   heading.value?.focus()
 }
 
-watch(() => props.resetToken, (token) => {
-  if (token) changeForm('reset')
-})
-
 async function submit(event) {
   if (pending.value) return
-  notice.value = ''
   const field = event.currentTarget.querySelector('input:invalid')
   if (field) {
     toast.warning(field.validity.patternMismatch && field.title ? field.title : field.validationMessage, formToast)
@@ -51,30 +44,18 @@ async function submit(event) {
     toast.warning('The passwords do not match.', formToast)
     return
   }
-  const fields = {}
+  const fields = { password: password.value }
   if (hasUsername.value) fields.username = username.value
   if (currentMode !== 'login') fields.email = email.value
-  if (currentMode !== 'forgot') fields.password = password.value
   if (hasConfirmation.value) fields.confirmPassword = confirmPassword.value
-  if (currentMode === 'reset') fields.token = props.resetToken
+  if (currentMode === 'forgot') fields.accountKey = accountKey.value
 
   pending.value = true
   try {
     const data = await accountRequest(endpoints[currentMode], fields)
     toast.dismiss(formToast.id)
-    if (currentMode === 'login') {
-      emit('login', data)
-      return
-    }
-    if (currentMode === 'register' || currentMode === 'reset') {
-      pending.value = false
-      if (currentMode === 'reset') {
-        mode.value = 'login'
-        emit('leave-reset', true)
-      }
-      await changeForm('login')
-    }
-    notice.value = data.message
+    if (currentMode === 'login') emit('login', data)
+    else emit('show-key', data.accountKey)
   } catch (failure) {
     toast.error(failure.status ? failure.message : 'Could not reach the account service. Try again.', formToast)
   } finally {
@@ -99,15 +80,19 @@ async function submit(event) {
           Email
           <input v-model="email" type="email" name="email" autocomplete="email" maxlength="254" required :disabled="pending" />
         </label>
-        <PasswordField v-if="mode !== 'forgot'" :key="mode" v-model="password" name="password"
-          :label="mode === 'reset' ? 'New Password' : 'Password'" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
+        <label v-if="mode === 'forgot'">
+          Recovery key
+          <input v-model="accountKey" name="accountKey" autocomplete="off" autocapitalize="off" spellcheck="false"
+            required :disabled="pending" />
+        </label>
+        <PasswordField :key="mode" v-model="password" name="password"
+          :label="mode === 'forgot' ? 'New Password' : 'Password'" :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
           :hint-id="hasConfirmation ? 'account-password-hint' : undefined" :disabled="pending" />
         <p v-if="hasConfirmation" id="account-password-hint" class="account-hint">Use at least 8 letters, digits, or symbols without spaces.</p>
         <PasswordField v-if="hasConfirmation" :key="`${mode}-confirm`" v-model="confirmPassword" name="confirmPassword"
           label="Confirm Password" autocomplete="new-password" :disabled="pending" />
         <button class="glass-button" type="submit" :disabled="pending">{{ pending ? 'Please wait…' : labels[mode] }}</button>
       </form>
-      <p v-if="notice" role="status">{{ notice }}</p>
       <nav class="account-links" :class="{ 'account-links-login': mode === 'login' }" aria-label="Account options">
         <template v-if="mode === 'login'">
           <a href="#create-account" @click.prevent="changeForm('register')">Create Account</a>

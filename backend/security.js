@@ -1,10 +1,10 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import { promisify } from 'node:util'
 
 export const sessionSeconds = 7 * 24 * 60 * 60
-export const resetLifetimeMs = 30 * 60 * 1000
 const sessionCookie = 'ktk_session'
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/
+const accountKeyPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const usernamePattern = /^[\x21-\x7E]{1,20}$/
 const passwordPattern = /^[\x21-\x7E]{8,128}$/
 const derive = promisify(scrypt)
@@ -13,9 +13,15 @@ const dummyHash = `${'0'.repeat(32)}:${'0'.repeat(64)}`
 
 export const validUsername = (username) => typeof username === 'string' && usernamePattern.test(username)
 export const validPassword = (password) => typeof password === 'string' && passwordPattern.test(password)
-export const validToken = (token) => typeof token === 'string' && tokenPattern.test(token)
 export const newToken = () => randomBytes(32).toString('base64url')
+export const newAccountKey = () => randomUUID()
 export const hashToken = (token) => createHash('sha256').update(token).digest('hex')
+
+export function normalizeAccountKey(value) {
+  if (typeof value !== 'string') return null
+  const key = value.trim().toLowerCase()
+  return accountKeyPattern.test(key) ? key : null
+}
 
 export function normalizeEmail(value) {
   if (typeof value !== 'string') return null
@@ -31,7 +37,7 @@ export function normalizeEmail(value) {
 export function readSessionCookie(cookies = '') {
   for (const entry of cookies.split(';')) {
     const [name, value] = entry.trim().split('=')
-    if (name === sessionCookie && validToken(value)) return value
+    if (name === sessionCookie && value && tokenPattern.test(value)) return value
   }
 }
 

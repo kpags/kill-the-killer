@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { Toaster, toast } from 'vue-sonner'
 import 'vue-sonner/style.css'
+import AccountKeyPage from './AccountKeyPage.vue'
 import AuthPage from './AuthPage.vue'
 import GameShell from './GameShell.vue'
 import { accountRequest } from './accountApi.js'
@@ -9,7 +10,7 @@ import { accountRequest } from './accountApi.js'
 const user = ref(null)
 const checking = ref(true)
 const sessionUnavailable = ref(false)
-const resetToken = ref('')
+const issuedKey = ref(null)
 let sessionRequest
 let sessionExpiry
 let revision = 0
@@ -49,16 +50,14 @@ function checkSession() {
   return sessionRequest
 }
 
-function readResetLink() {
-  const token = new URLSearchParams(window.location.hash.slice(1)).get('reset')
-  if (!token) return
-  resetToken.value = token
-  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search)
+function login(session) {
+  if (session.accountKey) issuedKey.value = { value: session.accountKey, continueToGame: true }
+  setSession(session)
 }
 
-function leaveReset(completed) {
-  resetToken.value = ''
-  if (completed) setSession(null)
+function showKey(accountKey) {
+  issuedKey.value = { value: accountKey, continueToGame: false }
+  setSession(null)
 }
 
 async function logout() {
@@ -76,9 +75,7 @@ function checkWhenVisible() {
 }
 
 onMounted(() => {
-  readResetLink()
   checkSession()
-  window.addEventListener('hashchange', readResetLink)
   window.addEventListener('pageshow', checkSession)
   document.addEventListener('visibilitychange', checkWhenVisible)
 })
@@ -86,7 +83,6 @@ onMounted(() => {
 onUnmounted(() => {
   disposed = true
   clearTimeout(sessionExpiry)
-  window.removeEventListener('hashchange', readResetLink)
   window.removeEventListener('pageshow', checkSession)
   document.removeEventListener('visibilitychange', checkWhenVisible)
 })
@@ -94,8 +90,9 @@ onUnmounted(() => {
 
 <template>
   <Toaster position="top-right" theme="dark" rich-colors close-button />
-  <AuthPage v-if="resetToken || (!checking && !user && !sessionUnavailable)" :reset-token="resetToken"
-    @login="setSession" @leave-reset="leaveReset" />
+  <AccountKeyPage v-if="issuedKey" :account-key="issuedKey.value" :continue-to-game="issuedKey.continueToGame"
+    @continue="issuedKey = null" />
+  <AuthPage v-else-if="!checking && !user && !sessionUnavailable" @login="login" @show-key="showKey" />
   <GameShell v-else-if="user" :key="user.id" :account-id="user.id" @logout="logout" @check-session="checkSession" />
   <main v-else class="account-screen">
     <section class="account-card">
