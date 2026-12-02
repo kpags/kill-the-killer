@@ -1,12 +1,12 @@
 // Walkable rectangles use [left, top, right, bottom] in original guide pixels.
 // Extend the road to meet the open sidewalk edges across each curb.
-// Lane centers align the vehicle sprite and the collision line with each road guide.
+// Traffic lanes use [left, top, right, bottom] from the yellow guide rectangles.
 export const cityGeometry = [
   {
     id: 'cafe', name: 'Café', art: 'city-1_cafe', width: 553, height: 309,
     exits: { right: 538 },
     curbs: [166, 259],
-    laneCenters: { 1: 184, 2: 232 },
+    lanes: { 1: [1, 176, 544, 203], 2: [1, 213, 544, 244] },
     walkable: [[0, 153, 552, 166], [0, 166, 552, 259], [0, 259, 552, 308]],
     crowds: [[37, 156, 62, 7], [390, 156, 62, 7], [155, 278, 61, 18], [350, 278, 62, 18]],
     foreground: [
@@ -23,7 +23,7 @@ export const cityGeometry = [
     id: 'bank', name: 'Bank', art: 'city-2_bank', width: 553, height: 308,
     exits: { left: 15, right: 538 },
     curbs: [183, 281],
-    laneCenters: { 1: 204, 2: 245 },
+    lanes: { 1: [0, 186, 536, 212], 2: [8, 226, 543, 258] },
     walkable: [[15, 166, 538, 183], [15, 183, 538, 269], [15, 269, 49, 306],
       [49, 297, 239, 306], [239, 269, 552, 306]],
     crowds: [[9, 168, 30, 8], [190, 168, 62, 8], [343, 168, 61, 8], [476, 168, 62, 8],
@@ -41,7 +41,7 @@ export const cityGeometry = [
     id: 'bus_stop', name: 'Bus Stop', art: 'city-3_bus_stop', width: 508, height: 336,
     exits: { left: 15, right: 493 },
     curbs: [199, 303],
-    laneCenters: { 1: 223, 2: 268 },
+    lanes: { 1: [4, 210, 499, 235], 2: [4, 253, 499, 284] },
     walkable: [[15, 184, 493, 199], [0, 199, 507, 303], [0, 303, 507, 327]],
     crowds: [[51, 188, 61, 7], [424, 188, 61, 7], [284, 309, 62, 13], [377, 310, 61, 11]],
     interactions: { A: [202, 141, 121, 27] },
@@ -50,7 +50,7 @@ export const cityGeometry = [
     id: 'police_station', name: 'Police Station', art: 'city-4_police_station', width: 508, height: 331,
     exits: { left: 15, right: 493 },
     curbs: [159, 275],
-    laneCenters: { 1: 188, 2: 235 },
+    lanes: { 1: [4, 173, 491, 197], 2: [4, 208, 491, 244] },
     walkable: [[15, 145, 65, 164], [65, 150, 103, 164], [103, 143, 493, 164],
       [15, 164, 493, 275], [15, 275, 493, 330]],
     crowds: [[19, 148, 39, 7], [164, 148, 39, 7], [311, 282, 163, 42]],
@@ -70,7 +70,7 @@ export const cityGeometry = [
     id: 'art', name: 'Art', art: 'city-5_art', width: 508, height: 337,
     exits: { left: 15, right: 493 },
     curbs: [186, 287],
-    laneCenters: { 1: 207, 2: 251 },
+    lanes: { 1: [3, 199, 499, 224], 2: [3, 237, 499, 268] },
     walkable: [[0, 167, 265, 189], [374, 168, 507, 189], [0, 189, 507, 287], [0, 287, 507, 333]],
     crowds: [[16, 170, 99, 12], [388, 172, 99, 12], [27, 291, 163, 43], [276, 291, 80, 43]],
     interactions: { A: [272, 76, 96, 104] },
@@ -84,7 +84,7 @@ export const cityGeometry = [
     id: 'trash', name: 'Trash', art: 'city-6_trash', width: 552, height: 309,
     exits: { left: 15, right: 537 },
     curbs: [122, 247],
-    laneCenters: { 1: 154, 2: 210 },
+    lanes: { 1: [5, 140, 546, 168], 2: [8, 187, 547, 228] },
     walkable: [[3, 103, 74, 131], [74, 108, 162, 131], [162, 103, 384, 131],
       [384, 108, 473, 131], [473, 103, 551, 131], [3, 131, 551, 247], [3, 247, 547, 305]],
     crowds: [[315, 108, 28, 10], [31, 255, 89, 42], [439, 257, 55, 42]],

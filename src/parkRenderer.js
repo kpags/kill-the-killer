@@ -337,7 +337,7 @@ export async function loadParkArt(mapId) {
   const otherScenes = new Set(playableMapIds.filter((id) => id !== (mapId ?? 'park'))
     .flatMap((id) => areasFor(id).map(({ art }) => art)))
   const selectedArt = Object.entries(metadata).filter(([name]) => !otherScenes.has(name)
-    && (mapId === 'city' || (!name.startsWith('vehicle-') && !name.includes('-bump-'))))
+    && (mapId === 'city' || (!name.startsWith('vehicle-') && !name.startsWith('police-') && !name.includes('-bump-'))))
   const entries = await Promise.all(selectedArt.map(async ([name, atlas]) => {
     const image = new Image()
     image.src = atlasUrls[`../assets/gameplay/${name}.webp`]
@@ -519,8 +519,9 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime, mapAreas 
     smokeOpacity = Math.min(smokeOpacity, Math.max(0, (smokeUntil - serverNow) / smokeFadeMs))
     const smokeAge = serverNow - (smokeUntil - smokeDurationMs)
     const penaltyActive = state.penaltyUntil > serverNow
+    const wanted = state.wantedSeconds > 0
     const penaltyEnd = state.penaltyUntil ?? state.penaltyFadeAt ?? -Infinity
-    const penaltyStrength = Math.min(1, Math.max(0, (penaltyEnd + penaltyFadeMs - serverNow) / penaltyFadeMs))
+    const penaltyStrength = wanted ? 0 : Math.min(1, Math.max(0, (penaltyEnd + penaltyFadeMs - serverNow) / penaltyFadeMs))
     const penaltyFilter = penaltyStrength ? `grayscale(${penaltyStrength})` : 'none'
 
     ctx.resetTransform()
@@ -657,7 +658,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime, mapAreas 
       ctx.globalAlpha = actor.opacity
       ctx.translate(actor.x, actor.y)
       ctx.scale(actor.facing * actor.scale, actor.scale)
-      const glowUntil = actor.id === playerId ? state.penaltyUntil : actor.penaltyGlowUntil
+      const glowUntil = actor.id === playerId ? (wanted ? 0 : state.penaltyUntil) : actor.penaltyGlowUntil
       if (glowUntil > serverNow) {
         ctx.filter = 'none'
         paintPenaltyGlow(actor, penaltyGlowStrength(glowUntil, serverNow), penaltyOutlineWidth * mapPixelsPerCssPixel / actor.scale)
@@ -756,12 +757,11 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime, mapAreas 
       ctx.restore()
     }
 
-    function paintVehicle({ atlas, x, y, width, age, facing }) {
-      const height = width * atlas.height / atlas.width
+    function paintVehicle({ atlas, x, y, width, height, left, right, age, facing }) {
       const frame = frameAt(atlas, age)
       ctx.save()
       ctx.beginPath()
-      ctx.rect(0, 0, area.width, area.height)
+      ctx.rect(left, 0, right - left, area.height)
       ctx.clip()
       ctx.filter = penaltyFilter
       ctx.translate(x, y)
@@ -772,7 +772,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime, mapAreas 
 
     const vehicles = (state.vehicles ?? []).flatMap((vehicle) => {
       const position = vehiclePosition(area, vehicle, serverNow)
-      return position ? [{ ...position, depth: position.y, atlas: art[`vehicle-${vehicle.art}`] }] : []
+      return position ? [{ ...position, depth: (position.tireTop + position.tireBottom) / 2, atlas: art[`vehicle-${vehicle.art}`] }] : []
     })
     // At equal depths, paint the object first so feet on its front edge stay visible.
     const layers = [...foregroundLayers[state.area], ...vehicles, ...actors.map((actor) => ({ depth: actor.y, actor }))]
@@ -793,7 +793,7 @@ export function createParkRenderer(canvas, art, getFireworksSceneTime, mapAreas 
       ctx.globalAlpha = 0.45
       ctx.translate(preview.x, preview.y)
       ctx.scale(preview.facing * preview.scale, preview.scale)
-      if (penaltyActive) {
+      if (penaltyActive && !wanted) {
         ctx.filter = 'none'
         paintPenaltyGlow(preview, penaltyGlowStrength(state.penaltyUntil, serverNow), penaltyOutlineWidth * mapPixelsPerCssPixel / preview.scale)
       }

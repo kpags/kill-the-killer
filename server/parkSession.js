@@ -8,7 +8,8 @@ import { animationDuration, combatFeedbackDuration, isLiving, isSurvivalContende
   respawnFadeMs, rockItem, stunMs, victimCueEndsAt } from '../shared/combat.js'
 import { smokeFadeMs } from '../shared/smoke.js'
 import { adjustProfile, hideProfileRate, hideTransitionMs, profileBarSize } from '../shared/profile.js'
-import { advanceParkCombat, attackInPark, equipParkItem, hitByCityVehicle, refreshParkTargets, stumbleInPark } from './parkCombat.js'
+import { advanceParkCombat, attackInPark, bustCityPlayer, equipParkItem, hitByCityVehicle, refreshParkTargets, stumbleInPark } from './parkCombat.js'
+import { stepCityPolice, wantedSeconds } from './cityPolice.js'
 import { cityVehicleImpact, createCityTraffic, stepCityTraffic, visibleCityTraffic } from './cityTraffic.js'
 import { nearPothole, potholeStumble } from './cityPotholes.js'
 import { botDecisionMs, chooseBotIntent, createBotMemory, observeParkBot, randomBotLoadout, steerParkBot } from './parkBots.js'
@@ -313,7 +314,7 @@ export function interactInPark(game, playerId, now) {
   }
 }
 
-function move(actor, dx, dy, sprintFraction, now) {
+function move(game, actor, dx, dy, sprintFraction, now) {
   const areas = areasFor(actor.mapId)
   const current = areas[actor.area]
   const x = actor.x + dx
@@ -327,7 +328,7 @@ function move(actor, dx, dy, sprintFraction, now) {
     if (stumble) {
       actor.stumbledPothole = stumble.pothole
       Object.assign(actor, constrain(current, stumble.point.x, stumble.point.y))
-      stumbleInPark(actor, dx, dy, now)
+      stumbleInPark(game, actor, dx, dy, now)
       return true
     }
   }
@@ -458,7 +459,7 @@ export function stepPark(game, elapsedMs, now) {
       const distance = speedFactor * travel / 1000
       const magnitude = Math.hypot(input.x, input.y)
       if (input.x) actor.facing = Math.sign(input.x)
-      if (move(actor, distance * input.x / magnitude, distance * input.y / magnitude, sprintDistance / travel, now)) {
+      if (move(game, actor, distance * input.x / magnitude, distance * input.y / magnitude, sprintDistance / travel, now)) {
         if (!actor.combat) actor.pose = sprinting ? 'sprint' : 'walk'
       } else {
         actor.pose = 'idle'
@@ -495,6 +496,8 @@ export function stepPark(game, elapsedMs, now) {
     for (const actor of game.players.values()) if (isLiving(actor)) checkXray(game, actor, now)
   }
   stepParkNpcs(game, elapsedMs, now)
+  const busted = stepCityPolice(game, elapsedMs, now)
+  if (busted) bustCityPlayer(game, busted, now)
 }
 
 function heartbeatInterval(game, actor) {
@@ -551,12 +554,12 @@ export function parkView(game, playerId, now) {
   const { consumption } = actor
   const penaltyUntil = actor.penaltyUntil > now ? actor.penaltyUntil : undefined
   const penaltyNotices = penaltyNoticesFor(game, actor, now)
-  const actors = [...game.players.values(), ...game.npcs.values()]
+  const actors = [...game.players.values(), ...game.npcs.values(), ...(game.police ? [game.police] : [])]
     .filter((other) => other.area === area
       && (!smokeOpaque || other === actor)
       && (isLiving(other) || (other.life === 'dying' && now < other.vanishesAt))
       && (other === actor || other.mode !== 'hide')
-      && (!restricted || game.npcs.has(other.id) || other === actor
+      && (!restricted || game.npcs.has(other.id) || other === game.police || other === actor
         || other.life === 'dying' || other.combat || other.pose === 'sprint'))
   const projectiles = game.projectiles.filter((shot) => shot.area === area && (!shot.covert || shot.attackerId === playerId))
   const clouds = game.smokeClouds.filter((cloud) => cloud.area === area && cloud.endsAt > now)
@@ -582,6 +585,7 @@ export function parkView(game, playerId, now) {
     area,
     serverTime: now,
     vehicles: visibleCityTraffic(game.traffic?.[area], now),
+    wantedSeconds: wantedSeconds(game, actor, now),
     crowdReacting: Boolean(game.npcPanics.get(area)?.hasWitnesses),
     heartbeatIntervalMs: heartbeatInterval(game, actor),
     perks: actor.perks,
@@ -620,6 +624,7 @@ export function parkView(game, playerId, now) {
     rockThrows: projectiles.filter(({ itemId }) => itemId === rockItem)
       .map(({ from, to, startedAt, hitAt }) => ({ from, to, startedAt, hitAt })),
     penaltyUntil,
+    penaltyReason: penaltyUntil ? actor.penaltyReason : undefined,
     penaltySounds: penaltySoundsFor(actor, now),
     penaltyFadeAt: !penaltyUntil && actor.penaltyUntil + penaltyFadeMs > now ? actor.penaltyUntil : undefined,
     penaltyNotices,

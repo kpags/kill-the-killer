@@ -93,6 +93,7 @@ function prepareAreas(definition, geometry) {
     const interactions = Object.entries(area.interactions ?? {})
       .map(([id, rect]) => spot(entry.interactions[id], id, rect, false))
     const potholes = interactions.filter(({ type }) => type.main === 'obstacle' && type.sub === 'pothole')
+    const policeSpawn = interactions.find(({ trigger }) => trigger === 'player_killed_npc_or_player')
     return {
       foreground: [],
       ...area,
@@ -104,11 +105,12 @@ function prepareAreas(definition, geometry) {
         ? Math.max(...area.walkable.map(([, , right]) => right))
         : Math.max(...area.ground.map(([x]) => x))) - padding,
       spots: [
-        ...interactions.filter((interaction) => !potholes.includes(interaction)),
+        ...interactions.filter((interaction) => interaction !== policeSpawn && !potholes.includes(interaction)),
         ...Object.entries(area.hiding ?? {}).map(([id, rect]) => spot(entry.hiding_spots[id], id, rect, true)),
       ],
       potholes,
-      trafficLanes: (entry.cars ?? []).filter((lane) => area.laneCenters?.[lane] != null),
+      policeSpawn,
+      trafficLanes: (entry.cars ?? []).filter((lane) => area.lanes?.[lane] != null),
     }
   })
 }

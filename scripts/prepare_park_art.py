@@ -158,18 +158,24 @@ def pistol_flash(frames):
     raise ValueError("No yellow muzzle flash found in the pistol animation")
 
 
-def actor_atlas(color, pose, sources, body_height):
+def actor_atlas(color, pose, sources, body_height, source_dir=None):
     frames = []
     durations = []
     preserve_details = pose.startswith("phone-") or pose in {"blowgun", "pistol", "stab"}
+    if color == "police":
+        preserve_details = pose in {"death", "attack", "walk"}
     consumable = pose in {"consume", "drink"}
     bump = pose.startswith("bump-")
     for source in sources:
-        with Image.open(ASSETS / "stickmen" / color / source) as image:
+        with Image.open((source_dir or ASSETS / "stickmen" / color) / source) as image:
             for frame in ImageSequence.Iterator(image):
                 duration = frame.info.get("duration", 100)
                 durations.append(max(1 if pose in {"kill", "stab"} else 40, duration))
-                if pose == "bat-swing":
+                if color == "police" and pose == "idle":
+                    clean_frame = frame.convert("RGBA")
+                    clean_frame.thumbnail((300, 320), Image.Resampling.LANCZOS)
+                    frames.append(clean_frame)
+                elif pose == "bat-swing":
                     frames.append(bat_swing_frame(frame))
                 else:
                     frames.append(actor_frame(frame, preserve_details=preserve_details, consumable=consumable))
@@ -177,7 +183,7 @@ def actor_atlas(color, pose, sources, body_height):
     original_bounds = bounds
     flash = pistol_flash(frames) if pose == "pistol" else None
     muzzle = None
-    combat = pose in {"kill", "stab", "bat-swing", "pistol", "punch", "death", "pre-stun", "stun", "throw"}
+    combat = pose in {"kill", "stab", "bat-swing", "pistol", "punch", "death", "pre-stun", "stun", "throw", "attack"}
     fixed_crop = combat or consumable or pose in {"phone-one", "blowgun", "head-hit", "face-hit"}
     if fixed_crop:
         # A common crop preserves the sprite's origin across frames.
@@ -365,10 +371,11 @@ def main():
     parser.add_argument("--stab-impact", action="store_true", help="Update the stab hand effect in the existing manifest")
     parser.add_argument("--map", choices=("park", "city"), help="Update the selected map scene atlases")
     parser.add_argument("--vehicles", action="store_true", help="Update the City vehicle atlases")
+    parser.add_argument("--police", action="store_true", help="Update the City police actor atlases")
     args = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True)
     incremental = (args.poses or args.smoke or args.rock or args.spear or args.utility_effects
-                   or args.stab_impact or args.map or args.vehicles)
+                   or args.stab_impact or args.map or args.vehicles or args.police)
     metadata = json.loads((OUTPUT / "atlases.json").read_text(encoding="utf-8")) if incremental else {}
     scene_maps = [args.map] if args.map else []
     if not incremental:
@@ -386,6 +393,12 @@ def main():
             metadata[f"{color}-{pose}"] = actor_atlas(color, pose, sources, body_height)
     if args.vehicles or not incremental:
         metadata.update(vehicle_atlases())
+    if args.police or not incremental:
+        source_dir = ASSETS / "maps" / "city" / "police"
+        for pose, source, height in (("idle", "idle.png", 120), ("walk", "walk.gif", 117),
+                                     ("sprint", "sprint.gif", 108), ("attack", "attack.gif", 120),
+                                     ("death", "death.gif", 120)):
+            metadata[f"police-{pose}"] = actor_atlas("police", pose, (source,), height, source_dir)
     if args.smoke or not incremental:
         metadata.update(smoke_atlases())
     if args.rock or not incremental:

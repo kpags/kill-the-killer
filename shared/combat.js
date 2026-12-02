@@ -37,7 +37,7 @@ export const targetSearchMs = 3000
 export const winnerDisplayMs = 3000
 export const screamPoses = ['scream-one', 'scream-two', 'scream-three']
 export const oneShotPoses = new Set(['kill', 'stab', 'bat-swing', 'punch', 'death', 'pre-stun', 'consume', 'drink', 'blowgun',
-  'pistol', 'head-hit', 'face-hit', 'throw', 'bump-back', 'bump-front'])
+  'pistol', 'head-hit', 'face-hit', 'throw', 'bump-back', 'bump-front', 'attack'])
 export const killFlashMs = 420
 export const combatFeedbackMs = 1200
 export const npcPenaltyMs = 10_000
@@ -47,7 +47,9 @@ export const penaltyNoticeLimit = 3
 export const combatCueFadeMs = 300
 export const targetKilledSlideMs = 500
 export const targetKilledHoldMs = 2000
-export const victimCueHoldMs = { killed: 3000, stunned: 1500 }
+export const victimCueHoldMs = { killed: 3000, busted: 3000, stunned: 1500 }
+
+export const isFatalCue = (cue) => cue?.kind === 'killed' || cue?.kind === 'busted'
 
 export function combatFeedbackDuration(kind) {
   return kind === 'target-killed' ? targetKilledSlideMs + targetKilledHoldMs + combatCueFadeMs : combatFeedbackMs

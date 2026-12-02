@@ -3840,5 +3840,77 @@
       60,
       60
     ]
+  },
+  "police-idle": {
+    "width": 160,
+    "height": 136,
+    "columns": 1,
+    "durations": [
+      100
+    ]
+  },
+  "police-walk": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80
+    ]
+  },
+  "police-sprint": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60,
+      60
+    ]
+  },
+  "police-attack": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40,
+      40
+    ]
+  },
+  "police-death": {
+    "width": 160,
+    "height": 136,
+    "columns": 4,
+    "durations": [
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80,
+      80
+    ]
   }
 }

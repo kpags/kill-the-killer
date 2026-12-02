@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import atlases from '../assets/gameplay/atlases.json' with { type: 'json' }
 import { createParkSession, interactInPark, parkView, setParkInput, stepPark } from '../server/parkSession.js'
 import { areasFor, constrain, modelScaleAt, randomGroundPoint } from '../shared/park.js'
 import { blowgunItem, deathOpacity, equippedAttackRange, respawnDelayMs } from '../shared/combat.js'
 import { steerParkBot } from '../server/parkBots.js'
 import { stepParkNpcs } from '../server/parkNpcs.js'
 import { cityVehicleImpact, createCityTraffic, stepCityTraffic } from '../server/cityTraffic.js'
-import { vehiclePosition, vehicleTravelMs } from '../shared/cityTraffic.js'
+import { vehicleArt, vehiclePosition, vehicleSpeed, vehicleTravelMs } from '../shared/cityTraffic.js'
 
 const city = areasFor('city')
 const roster = [{ id: 'host' }, { id: 'guest' }]
@@ -202,15 +203,52 @@ test('City traffic observes the lane settings and shares only active vehicles in
     const before = vehiclePosition(city[0], vehicle, now - 100)
     const after = vehiclePosition(city[0], vehicle, now)
     assert.equal(Math.sign(after.x - before.x), vehicle.lane === 1 ? -1 : 1)
-    assert.equal(after.y, city[0].laneCenters[vehicle.lane])
-    assert.equal(after.width, vehicle.lane === 1 ? 176.4 : 208.8)
-    assert.equal(vehiclePosition(city[0], vehicle, vehicle.startedAt + vehicleTravelMs(city[0], vehicle.lane) + 1), null)
+    assert.equal(vehiclePosition(city[0], vehicle, vehicle.startedAt + vehicleTravelMs(city[0], vehicle) + 1), null)
   }
   guest.area = 1
   stepCityTraffic([game.traffic[1]], 15_000, () => 0.99)
   assert.deepEqual(parkView(game, 'guest', 18_000).vehicles.map(({ lane, startedAt }) => [lane, startedAt]),
     [[1, 15_000], [1, 16_500], [1, 18_000]])
   assert.equal(parkView(game, 'host', 24_000).vehicles.length, 0)
+})
+
+test('every City vehicle fits its updated lane guide and cannot hit outside the lane entrance', () => {
+  for (const area of city) {
+    for (const lane of area.trafficLanes) {
+      const [left, top, right, bottom] = area.lanes[lane]
+      for (const art of vehicleArt) {
+        const vehicle = { lane, art, startedAt: 0 }
+        const car = vehiclePosition(area, vehicle, 0)
+        assert.ok(car.tireTop >= top - 0.001)
+        assert.ok(car.tireBottom < bottom)
+        const atlas = atlases[`vehicle-${art}`]
+        const aspect = atlas.width / atlas.height
+        const originalWidth = lane === 1 ? 176.4 : 208.8
+        const originalHeight = Math.min(originalWidth / aspect, 2 * (bottom - top - 4))
+        assert.ok(Math.abs(car.width - originalHeight * aspect * 1.3 * 1.3) < 0.001)
+        assert.ok(car.width <= right - left)
+        assert.ok(car.height > originalHeight && car.height <= originalHeight * 1.3 * 1.3 + 0.001)
+        assert.ok(Math.abs(car.x + car.facing * car.width / 2 - (lane === 1 ? right : left)) < 0.001)
+        const sidewalk = { x: lane === 1 ? right + 1 : left - 1, y: (car.tireTop + car.tireBottom) / 2 }
+        assert.equal(cityVehicleImpact({ area, vehicles: [vehicle] }, sidewalk, sidewalk, 10, 10), null)
+      }
+    }
+  }
+})
+
+test('large City vehicles leave clearance when they spawn in the same lane', () => {
+  const area = city.at(-1)
+  const [route] = createCityTraffic([area], 0, () => 0)
+  stepCityTraffic([route], 10_000, () => 0.99)
+  assert.deepEqual(route.vehicles.map(({ lane }) => lane), [2, 2, 2])
+  for (let index = 1; index < route.vehicles.length; index++) {
+    const previous = route.vehicles[index - 1]
+    const current = route.vehicles[index]
+    const { width } = vehiclePosition(area, previous, current.startedAt)
+    const headway = current.startedAt - previous.startedAt
+    assert.ok(headway > 1500)
+    assert.ok(headway * vehicleSpeed / 1000 - width >= 18 - 0.001)
+  }
 })
 
 test('City potholes do not prompt interactions and trip sprinting players for one second', () => {
@@ -233,11 +271,12 @@ test('City potholes do not prompt interactions and trip sprinting players for on
     Object.assign(actor, { x: left - 5 })
     setParkInput(actor, { x: 1, y: 0, sprint: true }, now + 150)
     stepPark(game, 500, now + 200)
-    assert.deepEqual([actor.x, actor.y, actor.pose], [left + 2, midpoint, 'bump-back'])
+    assert.deepEqual([actor.x, actor.y, actor.pose], [left - 1, midpoint, 'bump-back'])
+    assert.equal(game.soundEvents.get(5)[index].kind, 'quick-stun')
     assert.deepEqual(actor.combat, { startedAt: now + 200, endsAt: now + 1200, launchFrom: { x: left - 3, y: midpoint } })
     setParkInput(actor, { x: 1, y: 0, sprint: false }, now + 1100)
     stepPark(game, 50, now + 1199)
-    assert.equal(actor.x, left + 2)
+    assert.equal(actor.x, left - 1)
     assert.equal(actor.pose, 'bump-back')
     stepPark(game, 50, now + 1200)
     assert.equal(actor.pose, 'idle')
@@ -257,23 +296,27 @@ test('City traffic hits standing players and intercepts movement across its fron
     const elapsed = 100
     const car = vehiclePosition(area, vehicle, now)
     const nose = car.x + car.facing * car.width / 2
-    const waiting = { x: nose - car.facing * 5, y: car.y }
-    const approaching = { x: nose + car.facing * 5, y: car.y }
+    const y = car.tireBottom - 2
+    const waiting = { x: nose - car.facing * 5, y }
+    const approaching = { x: nose + car.facing * 9, y }
     assert.ok(cityVehicleImpact(route, waiting, waiting, now, elapsed))
+    assert.ok(cityVehicleImpact(route, approaching, approaching, now, elapsed))
     assert.ok(cityVehicleImpact(route, approaching, waiting, now, elapsed))
-    const clearOfCar = { x: nose + car.facing * 3, y: car.y }
+    const clearOfCar = { x: nose + car.facing * 12, y }
     assert.equal(cityVehicleImpact(route, clearOfCar, clearOfCar, now, elapsed), null)
-    for (const offset of [-10, 10]) {
-      const beside = { x: car.x, y: car.y + offset }
+    const justBeyondLane = { x: approaching.x, y: car.bottom + 1 }
+    assert.equal(cityVehicleImpact(route, justBeyondLane, justBeyondLane, now, elapsed), null)
+    for (const [outside, acrossY, edge] of [[car.top - 5, car.bottom + 5, car.top], [car.bottom + 5, car.top - 5, car.bottom]]) {
+      const beside = { x: car.x, y: outside }
       assert.equal(cityVehicleImpact(route, beside, beside, now, elapsed), null)
-      const across = { x: car.x, y: car.y - offset }
+      const across = { x: car.x, y: acrossY }
       const impact = cityVehicleImpact(route, beside, across, now, elapsed)
-      assert.equal(impact.y, car.y + Math.sign(offset) * 2)
+      assert.equal(impact.y, edge)
     }
   }
 })
 
-test('City traffic hits at the centerline, plays directional bump deaths, and respawns without credit', () => {
+test('City traffic hits inside its tire footprint, plays directional bump deaths, and respawns without credit', () => {
   for (const [mode, lane, pose, direction] of [
     ['Hitman', 2, 'bump-back', 1], ['last_man_standing', 1, 'bump-front', -1],
   ]) {
@@ -281,25 +324,31 @@ test('City traffic hits at the centerline, plays directional bump deaths, and re
     const host = game.players.get('host')
     const guest = game.players.get('guest')
     const route = game.traffic[5]
-    const depth = route.area.laneCenters[lane]
-    Object.assign(host, { area: 5, x: 260, y: depth - 9, facing: 1 })
-    Object.assign(guest, { area: 5, x: 260, y: depth - 3, deaths: 2, kills: 3, score: 40 })
-    host.deaths = 1
     route.vehicles = [{ lane, startedAt: 0, art: '1_car_blue' }]
     const now = 1850
+    const car = vehiclePosition(route.area, route.vehicles[0], now)
+    const x = car.x - 20
+    Object.assign(host, { area: 5, x, y: car.top - 9, facing: 1 })
+    Object.assign(guest, { area: 5, x, y: car.top - 3, deaths: 2, kills: 3, score: 40 })
+    host.deaths = 1
+    host.penaltyUntil = now + 10_000
+    host.penaltyReason = 'You killed a police officer.'
+    host.penaltySound = { id: 1, variant: 0 }
+    game.penaltyNotices.push({ id: 1, playerId: host.id, expiresAt: host.penaltyUntil })
     setParkInput(host, { x: 0, y: 1, sprint: true }, now - 50)
     stepPark(game, 100, now)
 
     assert.equal(guest.life, 'alive')
     assert.equal(host.life, 'dying')
     assert.equal(host.pose, pose)
-    assert.equal(host.x, 260 + direction * 24)
-    assert.equal(host.y, depth - 2)
-    assert.equal(host.combat.launchFrom.x, 260)
+    assert.ok(Math.abs(host.x - (x + direction * 24)) < 0.001)
+    assert.ok(Math.abs(host.y - car.top) < 0.001)
+    assert.equal(host.combat.launchFrom.x, x)
     assert.equal(host.respawnAt - host.combat.startedAt, respawnDelayMs)
     assert.equal(game.result, null)
     assert.deepEqual([host.deaths, guest.deaths, guest.kills, guest.score], [1, 2, 3, 40])
     assert.equal(parkView(game, 'host', now).victimCue.killerName, 'a car...idiot')
+    assert.equal(game.soundEvents.get(5).filter(({ kind }) => kind === 'kill').length, 1)
     assert.equal(parkView(game, 'guest', now).victimCue, undefined)
     assert.equal(parkView(game, 'guest', now).actors.find(({ id }) => id === host.id).pose, pose)
     if (mode === 'last_man_standing') assert.equal(game.targets.get(guest.id), host.id)
@@ -314,5 +363,11 @@ test('City traffic hits at the centerline, plays directional bump deaths, and re
     stepPark(game, 50, respawnAt)
     assert.equal(host.life, 'alive')
     assert.ok(onSidewalk(city[host.area], host.y))
+    const respawned = parkView(game, 'host', respawnAt)
+    assert.equal(respawned.penaltyUntil, undefined)
+    assert.equal(respawned.penaltyFadeAt, undefined)
+    assert.equal(respawned.penaltySounds, undefined)
+    assert.equal(host.penaltyReason, undefined)
+    assert.equal(parkView(game, 'guest', respawnAt).penaltyNotices.length, 0)
   }
 })

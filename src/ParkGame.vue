@@ -1,10 +1,11 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { areasFor, gameplayFeedbackMs, modelScaleAt } from '../shared/park.js'
-import { combatCueFadeMs, equippedAttackRange, equippedStunRange, killFlashMs,
+import { combatCueFadeMs, equippedAttackRange, equippedStunRange, isFatalCue, killFlashMs,
   poisonBlink, poisonBlinkMs, respawnFadeMs, skillHoldMs, victimCueFadeAt } from '../shared/combat.js'
 import { maxProfile, profileBarSize, profileBars, profileFill } from '../shared/profile.js'
 import killedCueArt from '../assets/animation/killed/sprite_sheet.png'
+import bustedCueArt from '../assets/animation/busted/sprite_sheet.png'
 import stunnedCueArt from '../assets/animation/stunned/sprite_sheet.png'
 import actionsIcon from '../assets/images/controls/mobile/actions.png'
 import attackIcon from '../assets/images/controls/mobile/attack.png'
@@ -109,7 +110,8 @@ let skillHoldSource = null
 let touchAttackPointer = null
 let touchSkillHoldStartedAt = null
 const itemsDisabled = computed(() => props.state?.penaltyUntil != null)
-const victimCueArt = { killed: killedCueArt, stunned: stunnedCueArt }
+const victimCueArt = { killed: killedCueArt, busted: bustedCueArt, stunned: stunnedCueArt }
+const victimCueLabels = { killed: 'Killed', busted: 'Busted', stunned: 'Stunned' }
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const idleSprites = import.meta.glob('../assets/gameplay/*-idle.webp', { eager: true, import: 'default', query: '?url' })
 const pressed = new Set()
@@ -123,6 +125,7 @@ const victimCueElement = ref(null)
 const artReady = ref(false)
 const penaltyActive = ref(false)
 const penaltyStrength = ref(0)
+const wanted = computed(() => props.state?.wantedSeconds > 0)
 const flashOpacity = ref(0)
 const poisonEdgeVisible = ref(false)
 const heartbeatOpacity = ref(0)
@@ -207,7 +210,7 @@ const stunTargetId = computed(() => {
   return nearestModel(actors, local, currentStunRange.value)
 })
 const lifecycleNotice = computed(() => {
-  if (props.state?.result || props.state?.victimCue?.kind === 'killed') return null
+  if (props.state?.result || isFatalCue(props.state?.victimCue)) return null
   if (props.state?.respawnMs) return `Respawning in ${Math.ceil(props.state.respawnMs / 1000)}s`
   if (props.state?.spectating) return 'Spectating'
   if (props.state && !alive.value) return 'You were eliminated.'
@@ -856,9 +859,15 @@ function render(now) {
     const cueElement = victimCueElement.value
     if (cue && cueElement) {
       const age = Math.max(0, serverNow - cue.startedAt)
-      const frame = reducedMotion.matches ? 2 : Math.min(2, Math.floor(age / 100))
       const opacity = Math.max(0, Math.min(1, (fadeAt + combatCueFadeMs - serverNow) / combatCueFadeMs))
-      cueElement.style.backgroundPosition = `${frame * 50}% center`
+      if (cue.kind === 'busted') {
+        // The supplied GIF runs through sixteen 50 ms frames. Hold its readable title pose afterward.
+        const frame = reducedMotion.matches || age >= 800 ? 11 : Math.floor(age / 50)
+        cueElement.style.backgroundPosition = `${(frame % 4) * 100 / 3}% ${Math.floor(frame / 4) * 100 / 3}%`
+      } else {
+        const frame = reducedMotion.matches ? 2 : Math.min(2, Math.floor(age / 100))
+        cueElement.style.backgroundPosition = `${frame * 50}% center`
+      }
       cueElement.style.opacity = opacity
       cueElement.style.visibility = opacity > 0 ? 'visible' : 'hidden'
     }
@@ -937,6 +946,8 @@ function readState() {
     blackout: blackout.value,
     respawnedAt: props.state?.respawnedAt,
     penaltyUntil: props.state?.penaltyUntil,
+    penaltyReason: props.state?.penaltyReason,
+    wantedSeconds: props.state?.wantedSeconds,
     penaltyNotices: props.state?.penaltyNotices ?? [],
     victimCue: props.state?.victimCue,
     target: target.value,
@@ -1083,6 +1094,7 @@ defineExpose({ readState })
         </ul>
       </aside>
       <div class="park-stage-notices">
+        <p v-if="wanted" class="park-wanted">Wanted! Run away or hide for {{ state.wantedSeconds }} seconds</p>
         <aside class="park-combat-feed" aria-label="Combat feed">
           <ul role="log">
             <li v-for="entry in state?.combatFeed" :key="entry.id" :class="{ 'park-player-left': entry.kind === 'player-left' }">
@@ -1099,9 +1111,10 @@ defineExpose({ readState })
         <p v-if="loadError || reconnecting || !state || !artReady" class="park-notice" role="status">
           {{ loadError || (reconnecting ? 'Reconnecting…' : 'Loading Park…') }}
         </p>
-        <div v-if="penaltyActive" class="park-penalty-status" role="status">
+        <div v-if="penaltyActive && !wanted" class="park-penalty-status" role="status">
           <p class="park-penalty-title">IN PENALTY</p>
           <ul class="park-penalty-effects">
+            <li v-if="state?.penaltyReason">{{ state.penaltyReason }}</li>
             <li>Blurred/Distorted Vision</li>
             <li>Location Exposed to All</li>
             <li>Items Disabled</li>
@@ -1316,10 +1329,12 @@ defineExpose({ readState })
     <div v-if="state?.killFlashAt != null && !reconnecting" :key="state.killFlashAt"
       class="park-kill-flash" :style="{ '--flash-duration': `${killFlashMs}ms` }" aria-hidden="true"></div>
     <div v-if="poisonEdgeVisible" class="park-poison-edge" aria-hidden="true"></div>
+    <div v-if="wanted" class="park-wanted-edge" aria-hidden="true"></div>
     <div v-if="blackout || state?.respawnedAt != null" ref="respawnCurtain" class="park-blackout" aria-hidden="true"></div>
     <div v-if="state?.victimCue && !state.result" :key="state.victimCue.startedAt" ref="victimCueElement"
-      class="park-victim-cue" :style="{ backgroundImage: `url(${victimCueArt[state.victimCue.kind]})` }">
-      <span class="park-feedback-status" role="status">{{ state.victimCue.kind === 'killed' ? 'Killed' : 'Stunned' }}</span>
+      class="park-victim-cue" :class="{ 'park-busted-cue': state.victimCue.kind === 'busted' }"
+      :style="{ backgroundImage: `url(${victimCueArt[state.victimCue.kind]})` }">
+      <span class="park-feedback-status" role="status">{{ victimCueLabels[state.victimCue.kind] }}</span>
       <p v-if="killerCredit" class="park-killer-credit">
         {{ killerCredit }}<span aria-hidden="true">{{ killerCredit }}</span>
       </p>
@@ -1588,6 +1603,19 @@ defineExpose({ readState })
   touch-action: none;
 }
 
+.park-wanted {
+  width: max-content;
+  max-width: calc(100% - 24px);
+  margin: 0;
+  color: #fff;
+  font-size: clamp(0.9rem, 2vw, 1.3rem);
+  font-weight: 900;
+  text-align: center;
+  -webkit-text-stroke: 4px #000;
+  paint-order: stroke fill;
+  animation: park-penalty-blink 1.2s step-end infinite;
+}
+
 .park-controls {
   flex: none;
   border-top: 1px solid #ffdfba40;
@@ -1837,7 +1865,7 @@ defineExpose({ readState })
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .park-penalty-title { animation: none; }
+  .park-penalty-title, .park-wanted { animation: none; }
 }
 
 .park-penalty-feed {
@@ -1931,7 +1959,8 @@ defineExpose({ readState })
 .park-kill-flash,
 .park-poison-edge,
 .park-heartbeat-edge,
-.park-rage-edge {
+.park-rage-edge,
+.park-wanted-edge {
   position: fixed;
   inset: 0;
   z-index: 2;
@@ -1956,6 +1985,36 @@ defineExpose({ readState })
   animation: park-rage-pulse 1.2s ease-in-out infinite;
 }
 
+.park-wanted-edge::before,
+.park-wanted-edge::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 0 0, var(--siren-color), transparent 32%),
+    radial-gradient(ellipse at 0 100%, var(--siren-color), transparent 32%),
+    linear-gradient(to right, var(--siren-color), transparent 9%);
+  animation: park-siren-pulse 1.2s linear infinite;
+}
+
+.park-wanted-edge::before { --siren-color: #ff243a9c; }
+
+.park-wanted-edge::after {
+  --siren-color: #2976ffb8;
+  transform: scaleX(-1);
+  animation-delay: -0.6s;
+}
+
+@keyframes park-siren-pulse {
+  0%, 38%, 100% { opacity: 0.12; }
+  12%, 24% { opacity: 0.82; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .park-wanted-edge::before,
+  .park-wanted-edge::after { animation: none; opacity: 0.35; }
+}
+
 .park-victim-cue {
   position: fixed;
   top: 50%;
@@ -1969,6 +2028,8 @@ defineExpose({ readState })
   pointer-events: none;
   visibility: hidden;
 }
+
+.park-busted-cue { background-size: 400% 400%; }
 
 .park-winner {
   position: fixed;

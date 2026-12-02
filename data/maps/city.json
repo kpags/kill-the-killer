@@ -68,8 +68,7 @@
                 },
                 "B": {
                     "name": "Spawn Police",
-                    "placeholder": true,
-                    "effect": "Spawn a police officer and chases the player that killed an NPC/Player in the area..",
+                    "effect": "A police officer chases the player who kills an NPC or player in the area.",
                     "trigger": "player_killed_npc_or_player",
                     "chase_duration_in_seconds": 10,
                     "countermeasures": ["hide", "range_item"],
