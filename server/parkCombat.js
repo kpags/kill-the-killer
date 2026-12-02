@@ -221,6 +221,8 @@ function killModel(game, victim, { actor, isTarget, killerName, killerColor, cov
     } : null,
   })
   if (isNpc || isTarget || vehicleDeath || busted) queueParkSound(game, victim.area, 'kill')
+  if (busted && !victim.isBot) queueParkSound(game, victim.area, 'busted', victim.id)
+  if (vehicleDeath) queueParkSound(game, victim.area, 'vehicle-death')
   if (isNpc || isTarget) {
     if (actor) actor.killFlashAt = now
     const attacker = { name: killerName, color: killerColor }

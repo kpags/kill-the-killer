@@ -13,19 +13,23 @@ const playgroundTracks = Object.values(import.meta.glob('../assets/maps/park/4_p
   { eager: true, import: 'default', query: '?url' }))
 const victoryTracks = Object.values(import.meta.glob('../assets/musics/in_game/victory/*.mp3',
   { eager: true, import: 'default', query: '?url' }))
-const ambienceAssets = import.meta.glob('../assets/maps/park/*/sounds/*.{mp3,ogg,wav,m4a}',
+const ambienceAssets = import.meta.glob('../assets/maps/{park,city}/*/sounds/*.{mp3,ogg,wav,m4a}',
   { eager: true, import: 'default', query: '?url' })
 const ambienceTracks = new Map()
 const fireworksClips = new Map()
 for (const [path, url] of Object.entries(ambienceAssets)) {
-  const [area, , filename] = path.split('/').slice(-3)
+  const [map, directory, , filename] = path.split('/').slice(-4)
+  const area = map === 'city' ? `city-${directory}` : directory
   if (!ambienceTracks.has(area)) ambienceTracks.set(area, [])
   ambienceTracks.get(area).push(url)
   if (area === '5_fireworks') fireworksClips.set(url, filename)
 }
-const ambienceVolume = 0.15
+const parkAmbienceVolume = 0.15
+const cityAmbienceVolume = 0.25
+const sirenVolume = 0.20
 const combatAssets = import.meta.glob('../assets/sounds/in_game/**/*.mp3',
   { eager: true, import: 'default', query: '?url' })
+const policeSirenUrl = combatAssets['../assets/sounds/in_game/wanted/police_siren.mp3']
 const cloudSoundUrls = {
   [smokeItem]: combatAssets['../assets/sounds/in_game/items/smoke/affected.mp3'],
   [tearGasItem]: combatAssets['../assets/sounds/in_game/items/tear_gas/affected.mp3'],
@@ -37,6 +41,7 @@ const combatDirectories = {
   'quick-stun': 'stun/quick_stun',
   'crowd-reaction': 'crowd_reaction',
   penalty: 'penalty',
+  'vehicle-death': 'vehicle_death',
 }
 const combatTracks = Object.fromEntries(Object.entries(combatDirectories).map(([kind, directory]) => [
   kind,
@@ -46,6 +51,7 @@ const combatTracks = Object.fromEntries(Object.entries(combatDirectories).map(([
 ]))
 const singleEffects = {
   heartbeat: 'misc/heartbeat.mp3',
+  busted: 'wanted/busted.mp3',
   'blowgun-damage': 'items/poisoned_blowgun/damage.mp3',
   'blowgun-death': 'items/poisoned_blowgun/death.mp3',
   'blowgun-not-target': 'items/poisoned_blowgun/not_target.mp3',
@@ -88,13 +94,16 @@ function takeNextTrack(playlist) {
 
 export function useGameAudio(settings, menuActive, park) {
   const parkArea = computed(() => menuActive.value ? null : areasFor(park.value?.mapId)[park.value?.area])
+  const inCity = computed(() => park.value?.mapId === 'city')
+  const wanted = computed(() => !menuActive.value && inCity.value && !park.value.matchEnded && park.value.wantedSeconds > 0)
   const winnerVisible = computed(() => !menuActive.value && Boolean(park.value?.result))
   const affectedCloud = computed(() => {
     if (menuActive.value || park.value?.matchEnded) return
     if (park.value?.tearGasAffected) return tearGasItem
     if (park.value?.smokeObscured && park.value.smokeItem !== tearGasItem) return smokeItem
   })
-  const ambienceSilenced = computed(() => winnerVisible.value || Boolean(park.value?.penaltyUntil || park.value?.crowdReacting))
+  const ambienceSilenced = computed(() => winnerVisible.value
+    || (!inCity.value && Boolean(park.value?.penaltyUntil || park.value?.crowdReacting)))
   const click = new Audio(clickUrl)
   const hover = new Audio(hoverUrl)
   const cloudSounds = new Map()
@@ -106,6 +115,8 @@ export function useGameAudio(settings, menuActive, park) {
   }
   const music = new Audio()
   const ambience = new Audio()
+  const siren = new Audio(policeSirenUrl)
+  siren.loop = true
   const menu = { tracks: [firstTrack, secondTrack, thirdTrack], queue: [], current: null, time: 0 }
   const playground = { tracks: playgroundTracks, queue: [], current: null, time: 0 }
   const victory = { current: null, time: 0 }
@@ -119,6 +130,7 @@ export function useGameAudio(settings, menuActive, park) {
   let musicGain
   let effectsGain
   let ambienceGain
+  let sirenGain
   let activated = false
   let playlist
   let ambienceArea
@@ -127,17 +139,20 @@ export function useGameAudio(settings, menuActive, park) {
 
   function setVolume() {
     const { sfx, music: musicLevel } = settings.value
-    const areaLevel = Math.min(ambienceVolume, sfx / 100)
+    const areaLevel = Math.min(inCity.value ? cityAmbienceVolume : parkAmbienceVolume, sfx / 100)
+    const sirenLevel = Math.min(sirenVolume, sfx / 100)
     if (context) {
       effectsGain.gain.value = sfx / 100
       musicGain.gain.value = musicLevel / 100
       ambienceGain.gain.value = areaLevel
+      sirenGain.gain.value = sirenLevel
     } else {
       click.volume = sfx / 100
       hover.volume = sfx / 100
       for (const audio of cloudSounds.values()) audio.volume = sfx / 100
       music.volume = musicLevel / 100
       ambience.volume = areaLevel
+      siren.volume = sirenLevel
       for (const clip of fallbackEffects) clip.volume = sfx / 100
       for (const { clip } of penaltyEffects.values()) {
         if (clip) clip.volume = sfx / 100
@@ -332,6 +347,16 @@ export function useGameAudio(settings, menuActive, park) {
     }
   }
 
+  function syncSiren() {
+    if (!activated) return
+    if (wanted.value) {
+      if (siren.paused) siren.play().catch(() => {})
+    } else {
+      siren.pause()
+      if (siren.currentTime) siren.currentTime = 0
+    }
+  }
+
   function playCombatSounds(sounds) {
     if (!activated || menuActive.value || !settings.value.sfx) return
     const effects = sounds.map(({ kind, variant = 0, maxDurationMs }) => ({ url: trackFor(kind, variant), maxDurationMs }))
@@ -379,14 +404,17 @@ export function useGameAudio(settings, menuActive, park) {
       effectsGain = context.createGain()
       musicGain = context.createGain()
       ambienceGain = context.createGain()
+      sirenGain = context.createGain()
       effectsGain.connect(context.destination)
       musicGain.connect(context.destination)
       ambienceGain.connect(context.destination)
+      sirenGain.connect(context.destination)
       context.createMediaElementSource(click).connect(effectsGain)
       context.createMediaElementSource(hover).connect(effectsGain)
       for (const audio of cloudSounds.values()) context.createMediaElementSource(audio).connect(effectsGain)
       context.createMediaElementSource(music).connect(musicGain)
       context.createMediaElementSource(ambience).connect(ambienceGain)
+      context.createMediaElementSource(siren).connect(sirenGain)
     }
     if (!activated) {
       setVolume()
@@ -396,6 +424,7 @@ export function useGameAudio(settings, menuActive, park) {
     }
     if (context && context.state !== 'running') context.resume().catch(() => {})
     syncCloudSound()
+    syncSiren()
     syncAmbience()
     if (playlist?.current) playMusic()
     else startNextTrack()
@@ -419,10 +448,11 @@ export function useGameAudio(settings, menuActive, park) {
     if (event.target.closest?.('button:not(:disabled)')) playEffect(click)
   }
 
-  watch(settings, () => { if (activated) setVolume() }, { flush: 'sync' })
+  watch([settings, inCity], () => { if (activated) setVolume() }, { flush: 'sync' })
   watch([menuActive, parkArea, winnerVisible], syncPlaylist, { immediate: true, flush: 'sync' })
   watch([menuActive, park], syncPenaltySounds, { flush: 'sync' })
   watch(affectedCloud, syncCloudSound, { flush: 'sync' })
+  watch(wanted, syncSiren, { flush: 'sync' })
   watch([parkArea, ambienceSilenced], syncAmbience, { flush: 'sync' })
 
   onMounted(() => {
@@ -443,7 +473,7 @@ export function useGameAudio(settings, menuActive, park) {
     document.removeEventListener('click', playClick, true)
     stopCombatSounds()
     for (const id of penaltyEffects.keys()) stopPenaltySound(id)
-    for (const audio of [click, hover, music, ambience, ...cloudSounds.values()]) audio.pause()
+    for (const audio of [click, hover, music, ambience, siren, ...cloudSounds.values()]) audio.pause()
     context?.close().catch(() => {})
   })
 

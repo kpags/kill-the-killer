@@ -348,7 +348,10 @@ test('City traffic hits inside its tire footprint, plays directional bump deaths
     assert.equal(game.result, null)
     assert.deepEqual([host.deaths, guest.deaths, guest.kills, guest.score], [1, 2, 3, 40])
     assert.equal(parkView(game, 'host', now).victimCue.killerName, 'a car...idiot')
-    assert.equal(game.soundEvents.get(5).filter(({ kind }) => kind === 'kill').length, 1)
+    const deathSounds = game.soundEvents.get(5).filter(({ kind }) => kind === 'kill' || kind === 'vehicle-death')
+    assert.deepEqual(deathSounds.map(({ kind, listenerId }) => [kind, listenerId]),
+      [['kill', undefined], ['vehicle-death', undefined]])
+    assert.ok(deathSounds.every(({ variant }) => variant >= 0 && variant < 1))
     assert.equal(parkView(game, 'guest', now).victimCue, undefined)
     assert.equal(parkView(game, 'guest', now).actors.find(({ id }) => id === host.id).pose, pose)
     if (mode === 'last_man_standing') assert.equal(game.targets.get(guest.id), host.id)
@@ -359,6 +362,7 @@ test('City traffic hits inside its tire footprint, plays directional bump deaths
     const respawnAt = host.respawnAt
     stepPark(game, 50, vanishAt)
     assert.equal(host.life, 'respawning')
+    assert.equal(game.soundEvents.get(5).filter(({ kind }) => kind === 'vehicle-death').length, 1)
     assert.ok(!parkView(game, 'guest', vanishAt).actors.some(({ id }) => id === host.id))
     stepPark(game, 50, respawnAt)
     assert.equal(host.life, 'alive')
