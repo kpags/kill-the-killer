@@ -1,0 +1,129 @@
+{
+    "name": "City",
+    "id": "city",
+    "areas": {
+        "cafe": {
+            "walking_npcs": 5,
+            "cars": [1,2],
+            "interactions": {}
+        },
+        "bank": {
+            "walking_npcs": 3,
+            "cars": [1],
+            "interactions": {
+                "A": {
+                    "name": "Hotdog Stand",
+                    "effect": "Automatically consume a hotdog when interacted.",
+                    "consumable": "Hotdog",
+                    "type": {
+                        "main": "store",
+                        "sub": "food"
+                    }
+                }
+            }
+        },
+        "bus_stop":{
+            "walking_npcs": 4,
+            "cars": [1, 2],
+            "interactions": {
+                "A": {
+                    "name": "Waiting Shed Bench",
+                    "effect": "Players/NPCs can sit and rest on the bench.",
+                    "type": {
+                        "main": "sitting",
+                        "sub": "bench"
+                    },
+                    "seat_slots": 4
+                }
+            }
+        },
+        "police_station": {
+            "walking_npcs": 2,
+            "cars": [1, 2],
+            "interactions": {
+                "A": {
+                    "name": "Taho",
+                    "effect": "Players/NPCs can eat taho here.",
+                    "consumable": "Taho",
+                    "type": {
+                        "main": "store",
+                        "sub": "food"
+                    }
+                },
+                "B": {
+                    "name": "Spawn Police",
+                    "effect": "Spawn a police officer and chases the player that killed an NPC/Player in the area..",
+                    "trigger": "player_killed_npc_or_player",
+                    "chase_duration_in_seconds": 10,
+                    "countermeasures": ["hide", "range_item"],
+                    "type": {
+                        "main": "event",
+                        "sub": "spawn"
+                    }
+                }
+            }
+        },
+        "art": {
+            "walking_npcs": 2,
+            "cars": [1, 2],
+            "interactions": {
+                "A": {
+                    "name": "Art Painting",
+                    "effect": "Players/NPCs can paint their own art.",
+                    "type": {
+                        "main": "activity",
+                        "sub": "art"
+                    }
+                }
+            }
+        },
+        "trash": {
+            "walking_npcs": 2,
+            "cars": [1, 2],
+            "interactions": {
+                "A": {
+                    "name": "Left Bench",
+                    "effect": "Players/NPCs can sit and rest on the bench.",
+                    "type": {
+                        "main": "sitting",
+                        "sub": "bench"
+                    },
+                    "seat_slots": 2
+                },
+                "B": {
+                    "name": "Right Bench",
+                    "effect": "Players/NPCs can sit and rest on the bench.",
+                    "type": {
+                        "main": "sitting",
+                        "sub": "bench"
+                    },
+                    "seat_slots": 2
+                },
+                "C": {
+                    "name": "Pothole",
+                    "effect": "Players trip when sprinting over it.",
+                    "type": {
+                        "main": "obstacle",
+                        "sub": "pothole"
+                    }
+                },
+                "D": {
+                    "name": "Pothole",
+                    "effect": "Players trip when sprinting over it.",
+                    "type": {
+                        "main": "obstacle",
+                        "sub": "pothole"
+                    }
+                },
+                "E": {
+                    "name": "Pothole",
+                    "effect": "Players trip when sprinting over it.",
+                    "type": {
+                        "main": "obstacle",
+                        "sub": "pothole"
+                    }
+                }
+            }
+        }
+    }
+}
