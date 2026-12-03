@@ -105,6 +105,45 @@ async function ready(client, playerId) {
   assert.equal((await client.command('set_ready', { playerId, ready: true })).error, undefined)
 }
 
+test('the public room list reflects mode, occupancy and visibility without exposing invite codes', async (context) => {
+  const connect = await setup(context)
+  const host = await connect('Host')
+  const guest = await connect('Guest')
+  const visitor = await connect('Visitor')
+  const viewer = await connect('Viewer')
+  assert.deepEqual((await viewer.command('list_rooms')).rooms, [])
+
+  const created = await host.command('create')
+  assert.equal(created.room.isPublic, true)
+  const [entry] = (await viewer.command('list_rooms')).rooms
+  assert.ok(entry.id)
+  assert.deepEqual(entry, { id: entry.id, hostName: 'Host', playerCount: 1, modeId: 'last_man_standing' })
+  const joined = await guest.command('join_public', { roomId: entry.id })
+  assert.equal(joined.room.code, created.room.code)
+  assert.match((await guest.command('set_visibility', { isPublic: false })).error, /Only the host/)
+  assert.match((await host.command('set_visibility', { isPublic: 'false' })).error, /Choose public or private/)
+
+  await host.command('set_visibility', { isPublic: false })
+  await guest.waitFor(({ room }) => room?.isPublic === false)
+  assert.deepEqual((await viewer.command('list_rooms')).rooms, [])
+  assert.match((await visitor.command('join_public', { roomId: entry.id })).error, /no longer available/)
+  const invited = await visitor.command('join', { code: created.room.code })
+  assert.equal(invited.room.isPublic, false)
+
+  await host.command('set_visibility', { isPublic: true })
+  await host.command('select_mode', { modeId: 'Hitman' })
+  for (const index of [3, 4, 5]) assert.equal((await host.command('add_bot', { index })).error, undefined)
+  assert.deepEqual((await viewer.command('list_rooms')).rooms, [{ ...entry, playerCount: 6, modeId: 'Hitman' }])
+  assert.match((await viewer.command('join_public', { roomId: entry.id })).error, /room is full/)
+
+  await ready(host, created.playerId)
+  await ready(guest, joined.playerId)
+  await ready(visitor, invited.playerId)
+  assert.equal((await host.command('start')).error, undefined)
+  assert.deepEqual((await viewer.command('list_rooms')).rooms, [])
+  assert.match((await viewer.command('join_public', { roomId: entry.id })).error, /no longer available/)
+})
+
 test('one server runs City and Park rooms independently and resumes City on reconnect', async (context) => {
   const connect = await setup(context)
   const cityHost = await connect()

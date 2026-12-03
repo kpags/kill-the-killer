@@ -80,7 +80,7 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
       playerId.value = message.playerId
       room.value = message.room
     }
-    request.resolve()
+    request.resolve(message)
   }
 
   function connect() {

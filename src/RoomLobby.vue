@@ -28,6 +28,7 @@ const heading = ref(null)
 const codeField = ref(null)
 const copyStatus = ref('')
 const roomError = ref('')
+const visibilityPending = ref(false)
 const invalidPlayer = ref(null)
 const drafts = reactive(new Map())
 const isHost = computed(() => props.room.hostId === props.playerId)
@@ -130,6 +131,16 @@ function selectMap(event) {
   run(() => props.command('select_map', { mapId }))
 }
 
+async function toggleVisibility() {
+  if (!isHost.value || props.reconnecting || visibilityPending.value) return
+  visibilityPending.value = true
+  try {
+    await run(() => props.command('set_visibility', { isPublic: !props.room.isPublic }))
+  } finally {
+    visibilityPending.value = false
+  }
+}
+
 function focusHeading() {
   heading.value?.focus({ preventScroll: true })
   window.scrollTo(0, 0)
@@ -139,6 +150,7 @@ function readState() {
   return {
     screen: 'room',
     inviteCode: props.room.code,
+    isPublic: props.room.isPublic,
     selectedMode: props.room.selectedModeId,
     selectedMap: props.room.selectedMapId,
     playerCount: playerCount.value,
@@ -156,7 +168,19 @@ defineExpose({ focusHeading, readState })
 <template>
   <main class="room game-scene">
     <div class="room-content">
-      <h1 ref="heading" class="room-title" tabindex="-1">Room</h1>
+      <header class="room-heading">
+        <h1 ref="heading" class="room-title" tabindex="-1">Room</h1>
+        <button class="room-visibility" type="button" aria-label="Public room" :aria-pressed="room.isPublic"
+          :title="room.isPublic ? 'Public room' : 'Private room'" :disabled="!isHost || reconnecting || visibilityPending"
+          @click="toggleVisibility">
+          <svg class="room-visibility-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z" />
+            <circle cx="12" cy="12" r="2.5" />
+            <path v-if="!room.isPublic" class="visibility-slash" d="M3 3l18 18" />
+          </svg>
+        </button>
+      </header>
       <p v-if="reconnecting || roomError" class="connection-status" role="status">
         {{ reconnecting ? 'Reconnecting to your room…' : roomError }}
       </p>
@@ -280,8 +304,15 @@ defineExpose({ focusHeading, readState })
   margin-inline: auto;
 }
 
-.room-title {
+.room-heading {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   margin: 0 0 18px;
+}
+
+.room-title {
+  margin: 0;
   font-family: Impact, 'Arial Narrow', system-ui, sans-serif;
   font-size: clamp(2.4rem, 6vw, 3.5rem);
   font-weight: 900;
@@ -293,6 +324,28 @@ defineExpose({ focusHeading, readState })
 
 .room-title:focus {
   outline: none;
+}
+
+.room-visibility {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: #37222075;
+  color: #fff7ed;
+  cursor: pointer;
+}
+
+.room-visibility-icon { width: 24px; height: 24px; }
+.room-visibility:focus-visible { outline: 2px solid #fff6e5; outline-offset: 2px; }
+.room-visibility:hover:not(:disabled) { border-color: #ffdfba80; background: #493030b0; }
+.room-visibility:disabled { cursor: default; }
+
+@media (pointer: coarse) {
+  .room-visibility { width: 44px; height: 44px; }
 }
 
 .connection-status {
@@ -561,9 +614,10 @@ h2 {
   }
 
   .room-title {
-    margin-bottom: 14px;
     font-size: 2.75rem;
   }
+
+  .room-heading { margin-bottom: 14px; }
 
   .map-preview {
     /* Reserve space for the heading, room fields, and Start/Leave controls. */

@@ -4,6 +4,7 @@ import { normalizeInviteCode } from '../shared/lobbyRules.js'
 import { normalizeInventorySlots } from '../shared/inventory.js'
 import { normalizePerkSlots } from '../shared/perks.js'
 import RoomLobby from './RoomLobby.vue'
+import RoomBrowser from './RoomBrowser.vue'
 import ParkGame from './ParkGame.vue'
 import AudioSettings from './AudioSettings.vue'
 import PerksInventory from './PerksInventory.vue'
@@ -12,7 +13,8 @@ import { useGameAudio } from './menuAudio.js'
 
 const props = defineProps({ accountId: { type: String, required: true } })
 const emit = defineEmits(['logout', 'check-session'])
-const actions = ['Play', 'Perks & Inventory', 'Join Room', 'Settings']
+const actions = ['Play', 'Perks & Inventory', 'Settings']
+const roomListRefreshMs = 1500
 const audioStorageKey = 'kill-the-killer-audio-settings'
 const perkStorageKey = 'kill-the-killer-perks'
 const inventoryStorageKey = 'kill-the-killer-inventory'
@@ -20,8 +22,15 @@ const defaultAudioLevel = 20
 const lobby = ref(null)
 const game = ref(null)
 const home = ref(null)
+const browser = ref(null)
+const browserOpen = ref(false)
+const publicRooms = ref(null)
+const roomListError = ref('')
+const browserError = ref('')
 const joinFormOpen = ref(false)
+const joinDialog = ref(null)
 const joinInput = ref(null)
+const joinError = ref('')
 const inviteCode = ref('')
 const pending = ref(false)
 const homeError = ref('')
@@ -122,42 +131,99 @@ const menuActive = computed(() => room.value?.phase !== 'park')
 const { playCombatSounds, getFireworksSceneTime } = useGameAudio(audioSettings, menuActive, park)
 
 watch(room, (value, previous) => {
-  if (value && !previous) lobby.value?.focusHeading()
+  if (value && !previous && !joinFormOpen.value) lobby.value?.focusHeading()
 }, { flush: 'post' })
 
-async function openRoom(type) {
-  if (pending.value || reconnecting.value) return
-  const code = type === 'join' ? normalizeInviteCode(inviteCode.value) : null
-  if (type === 'join' && !code) {
-    homeError.value = 'Enter a six-character room code using letters or digits.'
-    joinInput.value?.focus()
-    return
+watch(() => browserOpen.value && !room.value, (active, _, onCleanup) => {
+  if (!active) return
+  let stopped = false
+  let timer
+  onCleanup(() => {
+    stopped = true
+    clearTimeout(timer)
+  })
+
+  async function refreshRooms() {
+    try {
+      const { rooms } = await connection.command('list_rooms')
+      if (!stopped) {
+        publicRooms.value = rooms
+        roomListError.value = ''
+      }
+    } catch (error) {
+      if (!stopped) roomListError.value = error.message
+    } finally {
+      if (!stopped) timer = setTimeout(refreshRooms, roomListRefreshMs)
+    }
   }
+
+  refreshRooms()
+})
+
+async function showRoomBrowser() {
   homeError.value = ''
+  browserError.value = ''
+  roomListError.value = ''
+  publicRooms.value = null
+  browserOpen.value = true
+  await nextTick()
+  browser.value?.focusHeading()
+}
+
+async function closeRoomBrowser() {
+  browserOpen.value = false
+  await focusPlay()
+}
+
+async function openRoom(type, fields) {
+  if (pending.value || reconnecting.value) return
+  const errorMessage = type === 'join' ? joinError : browserError
+  errorMessage.value = ''
   pending.value = true
   try {
-    await connection.command(type, { code, perks: equippedPerks.value, inventory: equippedInventory.value })
+    await connection.command(type, { ...fields, perks: equippedPerks.value, inventory: equippedInventory.value })
+    const cameFromPrompt = joinFormOpen.value
+    if (cameFromPrompt) joinDialog.value.close()
     joinFormOpen.value = false
     inviteCode.value = ''
+    browserOpen.value = false
+    if (cameFromPrompt) {
+      await nextTick()
+      lobby.value?.focusHeading()
+    }
   } catch (error) {
-    homeError.value = error.message
+    errorMessage.value = error.message
   } finally {
     pending.value = false
   }
 }
 
+function joinWithCode() {
+  const code = normalizeInviteCode(inviteCode.value)
+  if (!code) {
+    joinError.value = 'Enter a six-character room code using letters or digits.'
+    joinInput.value?.focus()
+    return
+  }
+  return openRoom('join', { code })
+}
+
 async function showJoinForm() {
-  homeError.value = ''
+  browserError.value = ''
+  joinError.value = ''
   joinFormOpen.value = true
+  joinDialog.value.showModal()
   await nextTick()
   joinInput.value?.focus()
 }
 
 async function cancelJoin() {
+  if (pending.value) return
+  joinDialog.value.close()
   joinFormOpen.value = false
-  homeError.value = ''
+  joinError.value = ''
   await nextTick()
-  home.value?.querySelector('#join-room')?.focus()
+  browser.value?.focusJoin()
 }
 
 async function focusPlay() {
@@ -202,10 +268,11 @@ onMounted(() => {
   document.addEventListener('dragstart', preventDrag)
   connection.restore()
   window.render_game_to_text = () => JSON.stringify(game.value?.readState() ?? lobby.value?.readState() ?? {
-    screen: homePerksOpen.value ? 'perks' : homeSettingsOpen.value ? 'settings' : joinFormOpen.value ? 'join' : 'home',
+    screen: browserOpen.value ? (joinFormOpen.value ? 'join' : 'lobby') : homePerksOpen.value ? 'perks' : homeSettingsOpen.value ? 'settings' : 'home',
     actions,
     perks: equippedPerks.value,
-    notice: homeError.value || null,
+    ...(browserOpen.value && { publicRooms: publicRooms.value }),
+    notice: (browserOpen.value ? joinError.value || browserError.value || roomListError.value : homeError.value) || null,
   })
 })
 
@@ -244,6 +311,8 @@ onUnmounted(() => {
     :command="connection.command"
     :leave="leaveRoom"
   />
+  <RoomBrowser v-else-if="browserOpen" ref="browser" :rooms="publicRooms" :pending="pending" :notice="browserError || roomListError"
+    @back="closeRoomBrowser" @create="openRoom('create')" @join-code="showJoinForm" @join-room="openRoom('join_public', { roomId: $event })" />
   <PerksInventory v-else-if="homePerksOpen" v-model="equippedPerks" v-model:items="equippedInventory"
     class="game-scene" @back="closeHomePerks" />
   <main v-else ref="home" class="home game-scene">
@@ -252,41 +321,40 @@ onUnmounted(() => {
 
       <AudioSettings v-if="homeSettingsOpen" ref="homeSettings" v-model="audioSettings"
         @back="closeHomeSettings" @keydown.esc.prevent="closeHomeSettings" />
-      <div v-else-if="!joinFormOpen" class="menu-actions">
-        <button id="play" class="glass-button" type="button" :disabled="pending || reconnecting" @click="openRoom('create')">Play</button>
+      <div v-else class="menu-actions">
+        <button id="play" class="glass-button" type="button" :disabled="pending || reconnecting" @click="showRoomBrowser">Play</button>
         <button ref="homePerksButton" class="glass-button" type="button" :disabled="pending || reconnecting"
           @click="homePerksOpen = true">Perks &amp; Inventory</button>
-        <button id="join-room" class="glass-button" type="button" :disabled="pending || reconnecting" @click="showJoinForm">Join Room</button>
         <button ref="homeSettingsButton" class="glass-button" type="button" :disabled="pending || reconnecting"
           @click="openHomeSettings">Settings</button>
         <button class="glass-button" type="button" @click="emit('logout')">Log out</button>
       </div>
-      <form v-else class="join-form" @submit.prevent="openRoom('join')">
-        <label for="join-code">Invite Code</label>
-        <input
-          id="join-code"
-          ref="joinInput"
-          v-model="inviteCode"
-          maxlength="6"
-          autocomplete="off"
-          autocapitalize="characters"
-          spellcheck="false"
-          :disabled="pending"
-          @input="homeError = ''"
-        />
-        <div class="join-actions">
-          <button class="glass-button" type="submit" :disabled="pending">Join Room</button>
-          <button class="glass-button" type="button" :disabled="pending" @click="cancelJoin">Back</button>
-        </div>
-      </form>
-
       <p class="menu-notice" role="status" aria-live="polite" aria-atomic="true">
-        <span v-if="homeError || pending || reconnecting">
-          {{ homeError || (reconnecting ? 'Reconnecting to your room…' : 'Connecting…') }}
-        </span>
+        <span v-if="homeError || reconnecting">{{ homeError || 'Reconnecting to your room…' }}</span>
       </p>
     </section>
   </main>
+  <dialog ref="joinDialog" class="join-dialog" aria-labelledby="join-code-label" @cancel.prevent="cancelJoin">
+    <form class="join-form" @submit.prevent="joinWithCode">
+      <label id="join-code-label" for="join-code">Invite Code</label>
+      <input
+        id="join-code"
+        ref="joinInput"
+        v-model="inviteCode"
+        maxlength="6"
+        autocomplete="off"
+        autocapitalize="characters"
+        spellcheck="false"
+        :disabled="pending"
+        @input="joinError = ''"
+      />
+      <div class="join-actions">
+        <button class="glass-button" type="submit" :disabled="pending">Join Room</button>
+        <button class="glass-button" type="button" :disabled="pending" @click="cancelJoin">Back</button>
+      </div>
+      <p v-if="joinError" class="join-error" role="alert">{{ joinError }}</p>
+    </form>
+  </dialog>
   <dialog ref="displayDialog" class="display-prompt" aria-labelledby="display-prompt-message" @cancel.prevent>
     <div class="display-prompt-content">
       <p id="display-prompt-message">{{ displayPrompt === 'landscape' ? 'Turn to landscape for better experience' : 'Make it fullscreen' }}</p>
@@ -399,18 +467,20 @@ body:has(.display-prompt[open]) { overflow: hidden; }
   width: min(100%, clamp(13rem, 22vw, 16rem));
 }
 
-.join-form {
-  display: grid;
-  gap: 10px;
-  width: min(100%, 20rem);
+.join-dialog {
+  width: min(calc(100% - 24px), 21rem);
   padding: 18px;
   border: 1px solid #ffdfba80;
   border-radius: 24px;
   background: #41241deb;
   backdrop-filter: blur(16px);
   box-shadow: inset 0 1px 0 #fff4e459, 0 10px 28px #20100c55;
-  text-align: left;
+  color: inherit;
 }
+
+.join-dialog::backdrop { background: #170f18a8; }
+.join-form { display: grid; gap: 10px; text-align: left; }
+.join-error { margin: 0; color: #ffd6bf; font-size: 0.875rem; }
 
 .join-form label {
   font-weight: 700;

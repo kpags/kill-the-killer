@@ -70,6 +70,7 @@ export function createLobbyServer({
     return {
       code: room.code,
       hostId: room.hostId,
+      isPublic: room.isPublic,
       selectedModeId: room.selectedModeId,
       selectedMapId: room.selectedMapId,
       phase: room.game ? 'park' : 'lobby',
@@ -81,6 +82,21 @@ export function createLobbyServer({
         connected: player.isBot || Boolean(player.socket),
       })),
     }
+  }
+
+  function publicHost(room) {
+    if (!room?.isPublic || room.game) return null
+    return room.slots.find((player) => player?.id === room.hostId && player.socket?.readyState === WebSocket.OPEN)
+  }
+
+  function publicRooms() {
+    const entries = []
+    for (const room of rooms.values()) {
+      const host = publicHost(room)
+      if (host) entries.push({ id: room.publicId, hostName: host.name,
+        playerCount: room.slots.filter(Boolean).length, modeId: room.selectedModeId })
+    }
+    return entries
   }
 
   function broadcast(room) {
@@ -182,7 +198,9 @@ export function createLobbyServer({
     }
     const player = socket.player
 
-    if (type === 'create' || type === 'join' || type === 'resume') {
+    if (type === 'list_rooms') return result({ rooms: publicRooms() })
+
+    if (type === 'create' || type === 'join' || type === 'join_public' || type === 'resume') {
       if (player) return reject('Leave your current room first.')
 
       if (type === 'resume') {
@@ -209,6 +227,8 @@ export function createLobbyServer({
         } while (rooms.has(code))
         const room = {
           code,
+          publicId: randomUUID(),
+          isPublic: true,
           hostId: null,
           selectedModeId: 'last_man_standing',
           selectedMapId: availableMapIds.includes('park') ? 'park' : availableMapIds[0] ?? null,
@@ -220,9 +240,15 @@ export function createLobbyServer({
         return confirmMembership(hostPlayer)
       }
 
-      const code = normalizeInviteCode(message.code)
-      if (!code) return reject('Enter a six-character room code.')
-      const room = rooms.get(code)
+      let room
+      if (type === 'join_public') {
+        room = [...rooms.values()].find((listed) => listed.publicId === message.roomId)
+        if (!publicHost(room)) return reject('This room is no longer available in the lobby.')
+      } else {
+        const code = normalizeInviteCode(message.code)
+        if (!code) return reject('Enter a six-character room code.')
+        room = rooms.get(code)
+      }
       if (!room) return reject('Room not found or already closed.')
       if (room.game) return reject('The room has already started playing.')
       const index = room.slots.indexOf(null)
@@ -280,6 +306,11 @@ export function createLobbyServer({
         if (!isHost) return reject('Only the host can select a mode.')
         if (!modeIds.includes(message.modeId)) return reject('That mode is unavailable.')
         room.selectedModeId = message.modeId
+        break
+      case 'set_visibility':
+        if (!isHost) return reject('Only the host can change room visibility.')
+        if (typeof message.isPublic !== 'boolean') return reject('Choose public or private.')
+        room.isPublic = message.isPublic
         break
       case 'select_map':
         if (!isHost) return reject('Only the host can select a map.')

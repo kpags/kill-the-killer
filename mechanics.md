@@ -1,5 +1,10 @@
 # Kill the Killer mechanics
 
+## Lobby
+
+- **Play** opens the lobby. It lists public rooms that are waiting to start and shows each host, game mode, and occupied slots, including bots. The list refreshes while the lobby is open. Full rooms stay visible with their **Join** button disabled.
+- **Create** opens a new public room. The eye beside **Room** lets the host switch between public and private. Private rooms are accessed using the invite code through the lobby's **Join** button.
+
 ## Map distance
 
 One meter is 100 map pixels. Combat uses the map coordinates under each model's feet, and screen size or zoom does not change the range.
