@@ -127,3 +127,15 @@ docker compose --profile admin logs --tail=100 admin
 ```
 
 Use `docker compose --profile admin down` to stop and remove the stack's containers while retaining the PostgreSQL volume. Omit `--volumes` or `-v` to preserve accounts and Ranked history. A WebSocket restart ends rooms that were in progress. [Docker Compose down](https://docs.docker.com/reference/cli/docker/compose/down/)
+
+## Access AdminJS on the live server
+
+From the project directory on your local computer, open an SSH tunnel to the live Oracle VM. Adjust the path after `-i` if your SSH key is stored elsewhere.
+
+```sh
+ssh -N -L 127.0.0.1:3001:127.0.0.1:3001 -i ./oci_keys/private.key -o ExitOnForwardFailure=yes opc@134.185.86.145
+```
+
+Keep the terminal open and visit [http://127.0.0.1:3001/admin](http://127.0.0.1:3001/admin). Sign in with your production `ADMIN_EMAIL` and the **Admin login password**.
+
+If SSH shows **Address already in use**, check whether you already have a tunnel open to the live server. Reuse that tunnel if it loads the dashboard. If another local service is using port `3001`, free the port before retrying. Keep port `3001` closed to public traffic on the VM.
