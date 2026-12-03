@@ -356,7 +356,7 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 
 ## Change log
 
-- 2026-12-03 — Added transparent animated rank models to Career and still rank backgrounds with floating previews to human room slots.
+- 2026-12-03 — Refined the transparency and outlines on all eight rank animations and restored dark details in the models and props.
 
 - 2026-12-03 — Added transparent animated rank models to Career and still rank backgrounds with floating previews to human room slots.
 
