@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { crc32, deflateSync } from 'node:zlib'
 import test from 'node:test'
 import { WebSocket } from 'ws'
 import { createLobbyServer } from '../server/lobby.js'
 import { createParkSession } from '../server/parkSession.js'
-import { areas, constrain } from '../shared/park.js'
+import { areas, areasFor, constrain } from '../shared/park.js'
+import { artHeight, artWidth } from '../shared/parkActivity.js'
 
 function createGameWithPlayersInMain(players, random, modeId, startedAt) {
   const game = createParkSession(players, random, modeId, startedAt)
@@ -170,6 +172,64 @@ test('one server runs City and Park rooms independently and resumes City on reco
   const { state } = await replacement.waitFor(({ state }) => state?.mapId)
   assert.equal(state.mapId, 'city')
   assert.equal(state.actors.find(({ id }) => id === joined.playerId).mapId, 'city')
+})
+
+test('City Art uploads are restricted to the activity and published separately from gameplay snapshots', async (context) => {
+  const connect = await setup(context, {
+    createGame(players, random, modeId, startedAt, mapId) {
+      const game = createParkSession(players, random, modeId, startedAt, mapId)
+      const city = areasFor(mapId)
+      const area = city.findIndex(({ id }) => id === 'art')
+      const spot = city[area].spots.find(({ type }) => type.sub === 'art')
+      const [left, , width] = spot.rect
+      for (const actor of game.players.values()) {
+        Object.assign(actor, { area }, constrain(city[area], left + width / 2, spot.y))
+      }
+      return game
+    },
+  })
+  const host = await connect('Painter')
+  const guest = await connect('Viewer')
+  const created = await host.command('create')
+  const joined = await guest.command('join', { code: created.room.code })
+  await host.command('select_map', { mapId: 'city' })
+  await ready(host, created.playerId)
+  await ready(guest, joined.playerId)
+  assert.equal((await host.command('start')).error, undefined)
+  assert.match((await guest.command('gallery_art')).error, /Open Art Painting/)
+  await host.command('interact')
+  await guest.command('interact')
+  assert.deepEqual((await guest.command('gallery_art')).art, [])
+  assert.match((await host.command('upload_art', { index: 0, chunk: 'aaaa', final: true })).error, /canvas image/)
+
+  function pngChunk(type, data = Buffer.alloc(0)) {
+    const chunk = Buffer.alloc(data.length + 12)
+    chunk.writeUInt32BE(data.length)
+    chunk.write(type, 4)
+    data.copy(chunk, 8)
+    chunk.writeUInt32BE(crc32(chunk.subarray(4, -4)), chunk.length - 4)
+    return chunk
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(artWidth)
+  header.writeUInt32BE(artHeight, 4)
+  header[8] = 8
+  const image = Buffer.concat([
+    Buffer.from('89504e470d0a1a0a', 'hex'),
+    pngChunk('IHDR', header),
+    pngChunk('IDAT', deflateSync(Buffer.alloc((artWidth + 1) * artHeight))),
+    pngChunk('IEND'),
+  ]).toString('base64')
+  assert.equal((await host.command('upload_art', { index: 0, chunk: image.slice(0, 32), final: false })).error, undefined)
+  await host.command('interact')
+  await host.command('interact')
+  assert.match((await host.command('upload_art', { index: 1, chunk: image.slice(32), final: true })).error, /uploaded/)
+  assert.equal((await host.command('upload_art', { index: 0, chunk: image.slice(0, 32), final: false })).error, undefined)
+  assert.equal((await host.command('upload_art', { index: 1, chunk: image.slice(32), final: true })).error, undefined)
+  const { state } = await guest.waitFor(({ state }) => state?.artRevision === 1)
+  assert.equal(state.art, undefined)
+  assert.deepEqual((await guest.command('gallery_art', { after: 0 })).art, [{ id: 1, artist: 'Painter', image }])
+  assert.deepEqual((await guest.command('gallery_art', { after: 1 })).art, [])
 })
 
 test('only the host can kick another lobby player or bot and the kicked session cannot resume', { timeout: 5000 }, async (context) => {

@@ -126,6 +126,8 @@ A successful nonlethal punch or stun immediately deducts 10 Profile points from 
 | Menu | Hold `Tab` or tap **Scoreboard** on mobile | View match stats in Hitman or survival status in Last Man Standing. Release Tab or tap Close to dismiss. |
 | Spectating | `←` / `→` | Watch the previous or next area in map order. |
 
+**Settings** groups the sound and music sliders under **Volume** and lists general keyboard, mouse, and touchscreen shortcuts under **Controls**. Both tabs use the same pane size and are available from the home screen and the pause menu.
+
 ## Map assets
 
 Park is the first gameplay map. Its six areas each have two files in their folder under `assets/maps/park/`.
@@ -162,7 +164,7 @@ Each guide matches its own template's dimensions. The areas use different image 
 - City uses the marked green regions for movement. Open sidewalks meet the road across the curbs. Unmarked gaps, including the space by the Bank stall and the gap between the Art sidewalks, block movement. NPCs and bots route around these gaps.
 - Each City area defines `model_depth_scale` in `data/maps/city.json`. The `far` and `near` anchors use the original guide's pixel rows at the road-facing sidewalk edges. Characters interpolate between `0.75` on Sidewalk B and `1.0` on Sidewalk A, multiplied by the area's `model_scale`. The renderer uses the same scale for the sprite, shadow, bench alignment, and pointer selection.
 - Players and bots spawn and respawn on sidewalks. Each blue marker spawns one to three crowd NPCs. The area's `walking_npcs` setting controls how many walkers can be active. Walkers enter from the sidewalk ends.
-- The Hotdog Stand and Taho stall use the existing food action. The Bus Stop bench seats four, and each Trash bench seats two. Press **E** or tap **Interact** at Art Painting to open its **Coming soon** panel.
+- The Hotdog Stand and Taho stall use the existing food action. The Bus Stop bench seats four, and each Trash bench seats two.
 - Killing an NPC or player at Police Station sends one officer out of the station door. The officer sprints after the offender for up to ten seconds and can follow them across City areas. Only the offender sees the blinking **Wanted! Run away or hide for N seconds** countdown.
 - While wanted, the player sees pulsing red and blue lighting at the screen edges and the **Wanted!** countdown. These take priority over the penalty text, grayscale, blur, and local penalty outline. An active penalty still disables items and exposes the player's location. Its usual effects return if it outlasts the chase.
 - A suspect can blend within 36 map pixels of NPCs by standing among a crowd or matching a nearby NPC's action. If the suspect sits, phone surfs, talks with a nearby crowd, or uses a configured hiding spot before the officer arrives, the officer still enters the suspect's area. If the suspect stays concealed, the officer idles there for five seconds before walking back. Revealing yourself before observation ends resumes the chase if time remains. A kill in the returning officer's current area starts a fresh chase.
@@ -170,6 +172,12 @@ Each guide matches its own template's dimensions. The areas use different image 
 - A ranged weapon can kill the officer and immediately end the chase. The shooter gets the standard NPC penalty with the private message **You killed a police officer.**
 - City uses the shared in-game sounds for kills, stuns, items, crowd reactions, and penalties. Vehicle deaths and police busts use the kill sound. Pothole stumbles use the quick-stun sound. Area effects play to players in the same area and follow the SFX setting.
 - Potholes in Trash are passive. Walking over one is safe. Sprinting over one plays `bump/back.gif`, carries the player two map pixels forward in the sprint direction from the stumble point, and stops them for one second. The same pothole becomes active for that player again once they move clear of it.
+
+### City Art Painting
+
+- Press **E** or tap **Interact** at Art Painting. **Arts** shows the latest 12 paintings showcased in the current match, with the artist’s name below each one.
+- **Paint** opens a white canvas. Drag with the mouse or a finger to paint and use the color wheel to change the brush color. Reset clears the canvas, Undo removes the last stroke, and the check mark shares the painting in the gallery.
+- **X** exits the activity and discards the draft. A combat hit or an effect that obscures the view can close the activity. Published paintings remain available until the match ends.
 
 ## Park
 
@@ -205,7 +213,7 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - Park artwork uses the supplied animated templates. Stickmen have transparent backgrounds and soft ground shadows. The default standing height is 83 map pixels. An area's `model_scale` multiplies that height and scales other poses with it. Carpark uses `0.8`, for a standing height of about 66 map pixels.
 - Each player sees a 3 px white outline around their own stickman and a small rainbow shadow under its feet, including in their private hiding preview.
 - Park starts the Profile Meter at 33% and applies the behavior rates for movement, NPC proximity, seating, dancing, and hiding transitions. The proximity radius is 36 map pixels at default model scale. Entering and leaving hiding each apply the −5 rate for one second. Last Man Standing uses a shuffled, one-to-one target cycle among surviving players. Hitman allows multiple killers to share a target.
-- The pause menu blocks local movement and interaction while the multiplayer session continues. **Resume** returns to gameplay, **Settings** opens the audio controls, and **Exit** leaves the room. Desktop players can open **Controls** for keyboard and mouse bindings. The host leaving the lobby closes it. During a match, the host role passes to another human when the current host leaves. The sole remaining player wins.
+- The pause menu blocks local movement and interaction while the multiplayer session continues. **Resume** returns to gameplay, **Settings** opens the Volume and Controls tabs, and **Exit** leaves the room. The host leaving the lobby closes it. During a match, the host role passes to another human when the current host leaves. The sole remaining player wins.
 - Home Settings and the pause menu share **SFX** and **Music** sliders. Both default to 20%, and the browser saves the player's choices.
 - Buttons on Home, Home Settings, and Room play hover and click sounds after the first menu interaction. Menu music continuously shuffles the three tracks and follows the Music slider. It pauses in Park and resumes when the player returns to a menu.
 - Playground shuffles and loops its own music through the **Music** slider. Music starts fresh on each visit, continues during the pause menu, and stops when the player leaves Playground. Spectators hear the music of the area they watch.
@@ -283,6 +291,8 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - Combat stamina deductions remain pending.
 
 ## Change log
+
+- 2026-12-03 — Added Volume and Controls tabs to Settings and opened City Art Painting with a touch-friendly canvas and shared match gallery.
 
 - 2026-12-02 — Added shared sound cues to City potholes, vehicle deaths, and police busts. Last Man Standing now clears penalties and their sound when the player respawns.
 

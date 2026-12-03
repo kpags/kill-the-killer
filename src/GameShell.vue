@@ -315,7 +315,7 @@ onUnmounted(() => {
     @back="closeRoomBrowser" @create="openRoom('create')" @join-code="showJoinForm" @join-room="openRoom('join_public', { roomId: $event })" />
   <PerksInventory v-else-if="homePerksOpen" v-model="equippedPerks" v-model:items="equippedInventory"
     class="game-scene" @back="closeHomePerks" />
-  <main v-else ref="home" class="home game-scene">
+  <main v-else ref="home" class="home game-scene" :class="{ 'home-settings-open': homeSettingsOpen }">
     <section class="home-menu" aria-labelledby="game-title">
       <h1 id="game-title">Kill the Killer</h1>
 
@@ -437,6 +437,8 @@ body:has(.display-prompt[open]) { overflow: hidden; }
   place-items: center;
   padding: 60px 16px;
 }
+
+.home-settings-open { padding-block: 16px; }
 
 .home-menu {
   position: relative;
@@ -588,6 +590,12 @@ body:has(.display-prompt[open]) { overflow: hidden; }
   .game-scene {
     --scene-art: url('../assets/images/background/mobile.png');
   }
+}
+
+@media (max-height: 500px) {
+  .home-settings-open { padding-block: 12px; }
+  .home-settings-open .home-menu { gap: 10px; }
+  .home-settings-open .home-menu h1 { font-size: clamp(1.75rem, 7dvh, 2.5rem); }
 }
 
 @media (prefers-reduced-motion: reduce) {

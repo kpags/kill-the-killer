@@ -11,6 +11,7 @@ import { advanceParkCombat, attackInPark, equipParkItem, removeParkPlayer, spect
 import { useSmokeInPark, useUtilityInPark } from './parkSmoke.js'
 import { normalizeInventorySlots } from '../shared/inventory.js'
 import { normalizePerkSlots } from '../shared/perks.js'
+import { readParkArt, uploadParkArt } from './parkArt.js'
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 const modeIds = Object.keys(JSON.parse(readFileSync(new URL('../data/game_modes.json', import.meta.url), 'utf8')))
@@ -266,6 +267,12 @@ export function createLobbyServer({
     if (room.game) {
       const now = performance.now()
       updateMatchDeadline(room.game, now)
+      if (type === 'gallery_art' || type === 'upload_art') {
+        const actor = room.game.players.get(player.id)
+        if (type === 'upload_art') return result(uploadParkArt(room.game, actor, message, now))
+        if (socket.bufferedAmount >= 32_768) return reject('The gallery is busy. Try again.')
+        return result(readParkArt(room.game, actor, message.after, now))
+      }
       if (room.game.modeId === 'Hitman' && room.game.result && type !== 'spectate_area') {
         return reject('The match has ended.')
       }

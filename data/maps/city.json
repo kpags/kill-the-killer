@@ -89,7 +89,6 @@
             "interactions": {
                 "A": {
                     "name": "Art Painting",
-                    "placeholder": true,
                     "effect": "Players/NPCs can paint their own art.",
                     "type": {
                         "main": "activity",

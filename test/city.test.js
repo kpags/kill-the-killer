@@ -8,6 +8,7 @@ import { steerParkBot } from '../server/parkBots.js'
 import { stepParkNpcs } from '../server/parkNpcs.js'
 import { cityVehicleImpact, createCityTraffic, stepCityTraffic } from '../server/cityTraffic.js'
 import { vehicleArt, vehiclePosition, vehicleSpeed, vehicleTravelMs } from '../shared/cityTraffic.js'
+import { isArtSpot } from '../shared/parkActivity.js'
 
 const city = areasFor('city')
 const roster = [{ id: 'host' }, { id: 'guest' }]
@@ -157,7 +158,7 @@ test('City NPCs and bots follow connected regions around a blocked sidewalk segm
   assert.ok(Math.hypot(actor.x - goal.x, actor.y - goal.y) <= 4)
 })
 
-test('City food and benches work while new interactions open text placeholders', () => {
+test('City food, benches, Art Painting, and placeholder interactions open their respective modes', () => {
   for (const [index, area] of city.entries()) {
     for (const spot of area.spots) {
       const game = createParkSession(roster, () => 0.5, 'Hitman', 0, 'city')
@@ -166,8 +167,8 @@ test('City food and benches work while new interactions open text placeholders',
       Object.assign(actor, { area: index, stamina: 60 }, constrain(area, left + width / 2, spot.y))
       assert.equal(parkView(game, 'host', 0).spotId, spot.id, spot.name)
       assert.equal(interactInPark(game, 'host', 50), undefined)
-      if (spot.placeholder) {
-        assert.equal(actor.mode, 'inspect')
+      if (spot.placeholder || isArtSpot(spot)) {
+        assert.equal(actor.mode, isArtSpot(spot) ? 'art' : 'inspect')
         assert.equal(interactInPark(game, 'host', 100), undefined)
         assert.equal(actor.mode, 'free')
       } else if (spot.consumptionPose) {

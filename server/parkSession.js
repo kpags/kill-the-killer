@@ -20,6 +20,7 @@ import { blowgunItem, inventory as itemCatalog, normalizeInventorySlots, pistolI
 import { recordHidingExit } from './parkHiding.js'
 import { isBasketballSpot, simulateBasketballShot } from '../shared/basketball.js'
 import { isFiringRangeSpot, rangeAttempts, rangeCoordinate, rangePoints, rangeResultMs, rangeShotDelayMs } from '../shared/firingRange.js'
+import { isArtSpot, isModalActivity } from '../shared/parkActivity.js'
 import { hasPerk, normalizePerkSlots, xrayVisionPerk } from '../shared/perks.js'
 import { checkXray, finishGluttonyServing, resetXray, xrayView } from './parkPerks.js'
 
@@ -98,6 +99,8 @@ export function createParkSession(players, random = Math.random, modeId = 'last_
     flashbangs: [],
     basketballRecords: new Map(),
     firingRangeRecords: new Map(),
+    artGallery: [],
+    artRevision: 0,
     initialPlayerCount: players.length, result: null, resultAt: null,
     matchEndsAt: startedAt + parkMatchMs, overtimeRound: 0,
     npcs: new Map(), walkers: [], crowdRespawns: [], npcPanics: new Map(), random,
@@ -161,6 +164,7 @@ function endInteraction(actor, now) {
   actor.actionStartedAt = null
   actor.basketball = null
   actor.firingRange = null
+  actor.artUpload = null
 }
 
 function activityKey(actor) {
@@ -235,7 +239,7 @@ export function lockFiringRangeInPark(game, playerId, now, aimedAt = now) {
 
 export function playParkAction(game, playerId, action, now) {
   const actor = game.players.get(playerId)
-  if (!isLiving(actor) || actor.combat || ['consume', 'basketball', 'firing-range'].includes(actor.mode) || game.result) {
+  if (!isLiving(actor) || actor.combat || actor.mode === 'consume' || isModalActivity(actor.mode) || game.result) {
     return 'You cannot perform an action right now.'
   }
   if (!parkActions.includes(action)) return 'That action is unavailable.'
@@ -267,8 +271,9 @@ export function interactInPark(game, playerId, now) {
   if (!spot) return
   const basketball = isBasketballSpot(spot)
   const firingRange = isFiringRangeSpot(spot)
-  if ((basketball || firingRange) && activityObscured(game, actor, now)) {
-    return basketball ? 'Wait for the effect to clear before playing basketball.' : 'Wait for the effect to clear before using the Firing Range.'
+  const art = isArtSpot(spot)
+  if ((basketball || firingRange || art) && activityObscured(game, actor, now)) {
+    return 'Wait for the effect to clear before starting this activity.'
   }
   if (spot.consumptionPose) {
     stopParkInput(actor)
@@ -308,6 +313,9 @@ export function interactInPark(game, playerId, now) {
     actor.mode = 'firing-range'
     actor.pose = 'idle'
     actor.firingRange = { score: 0, attempts: 0, lockedX: null, scanAt: now, yScanAt: null, lastShot: null }
+  } else if (art) {
+    actor.mode = 'art'
+    actor.pose = 'idle'
   } else {
     actor.mode = 'inspect'
     actor.pose = 'idle'
@@ -424,12 +432,12 @@ export function stepPark(game, elapsedMs, now) {
   for (const actor of game.players.values()) {
     if (!isLiving(actor) || game.result || respawned.has(actor.id)) continue
     const previous = { area: actor.area, x: actor.x, y: actor.y }
-    if (actor.mode === 'basketball' || actor.mode === 'firing-range') {
+    if (isModalActivity(actor.mode)) {
       if (activityObscured(game, actor, now)) {
         endInteraction(actor, now)
         stopParkInput(actor)
       } else if (actor.mode === 'basketball') awardBasketballShot(game, actor, now)
-      else awardFiringRangeShot(game, actor, now)
+      else if (actor.mode === 'firing-range') awardFiringRangeShot(game, actor, now)
     }
     if (actor.mode === 'hide' && now >= actor.hideUntil) endInteraction(actor, now)
     if (actor.mode === 'consume' && now - actor.actionStartedAt >= animationDuration(actor.color, actor.pose)) {
@@ -665,6 +673,7 @@ export function parkView(game, playerId, now) {
       ...actor.firingRange,
       record: game.firingRangeRecords.get(activityKey(actor)) ?? { name: 'Nobody', score: 0 },
     } : undefined,
+    artRevision: actor.mode === 'art' && !game.result ? game.artRevision : undefined,
     mode: actor.mode,
     spotId: isLiving(actor) && !actor.combat && !game.result ? actor.spotId ?? nearbySpot(actor)?.id ?? null : null,
     hidingMs: Math.ceil(Math.max(0, actor.hideUntil - now)),

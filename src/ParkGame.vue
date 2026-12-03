@@ -14,10 +14,13 @@ import scoreboardIcon from '../assets/images/controls/mobile/scoreboard.png'
 import sprintIcon from '../assets/images/controls/mobile/sprint.png'
 import stunIcon from '../assets/images/controls/mobile/stun.png'
 import AudioSettings from './AudioSettings.vue'
+import ArtPainting from './ArtPainting.vue'
 import BasketballGame from './BasketballGame.vue'
+import ControlGuide from './ControlGuide.vue'
 import FiringRangeGame from './FiringRangeGame.vue'
 import { isBasketballSpot } from '../shared/basketball.js'
 import { isFiringRangeSpot } from '../shared/firingRange.js'
+import { isArtSpot } from '../shared/parkActivity.js'
 import './parkActivity.css'
 import { createParkRenderer, loadParkArt } from './parkRenderer.js'
 import { nearestModel } from './parkPicking.js'
@@ -41,37 +44,8 @@ const props = defineProps({
   getFireworksSceneTime: { type: Function, required: true },
 })
 
-const directions = [
-  { key: 'KeyW', label: 'Move up' },
-  { key: 'KeyA', label: 'Move left' },
-  { key: 'KeyS', label: 'Move down' },
-  { key: 'KeyD', label: 'Move right' },
-]
 const actionSlots = ['Phone', 'Talk', 'Dance', 'Scream', null, null]
 const inventorySlots = computed(() => (props.state?.inventory ?? matchInventoryIds).map((id) => [id, inventory[id]]))
-const controlGroups = computed(() => [
-  { title: 'Movement', bindings: [
-    ...directions.map(({ key, label }) => [key.slice(3), label]),
-    ['Left Shift', 'Sprint while moving'],
-  ] },
-  { title: 'Actions and combat', bindings: [
-    ['E', 'Interact, hide, or leave an activity'],
-    ['F', 'Open or close the Actions wheel'],
-    ['Hold G', 'Arm or disarm the equipped item’s active skill'],
-    ['Mouse move', 'Aim at a model'],
-    ['Left click', 'Use the equipped item or select a slot in the inventory bar'],
-    ['Right click', 'Punch a nearby player to stun them'],
-    ...inventorySlots.value.flatMap(([, item], index) => item ? [[String(index + 1), `Equip ${item.name}`]] : []),
-  ] },
-  { title: 'Menus and activities', bindings: [
-    ['P', 'Open Pause'],
-    ['Hold Tab', 'Show the scoreboard'],
-    ['← / →', 'Watch the previous or next area while spectating'],
-    ['Esc', 'Close a dialog or go back in the pause menu'],
-    ['Click and drag', 'Flick the ball in Basketball Shooting'],
-    ['Left click', 'Lock each aim axis in the Firing Range'],
-  ] },
-])
 const playerNameColors = {
   blue: '#0169fd', green: '#20fb63', orange: '#fd6e00', purple: '#9800fd', red: '#fd0000', yellow: '#fddb00',
 }
@@ -118,7 +92,7 @@ const pressed = new Set()
 const joystick = ref({ x: 0, y: 0 })
 let joystickPointer = null
 let sprintPointer = null
-const movement = new Set([...directions.map(({ key }) => key), 'ShiftLeft'])
+const movement = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ShiftLeft'])
 const canvas = ref(null)
 const overheadPrompt = ref(null)
 const victimCueElement = ref(null)
@@ -181,7 +155,8 @@ const hidden = computed(() => props.state?.mode === 'hide')
 const hideCooldown = computed(() => !hidden.value && spot.value?.hiding
   ? Math.ceil((props.state.hidingCooldownMs ?? 0) / 1000) : 0)
 const inspecting = computed(() => props.state?.mode === 'inspect' && spot.value)
-const playingActivity = computed(() => Boolean(props.state?.basketball || props.state?.firingRange))
+const playingActivity = computed(() => Boolean(props.state?.basketball || props.state?.firingRange
+  || props.state?.artRevision != null))
 const alive = computed(() => props.state?.life === 'alive')
 const blackout = computed(() => ['dying', 'respawning'].includes(props.state?.life))
 const canAct = computed(() => alive.value && !props.state?.matchEnded && !playingActivity.value && playerListOpen.value !== 'touch'
@@ -233,6 +208,7 @@ const prompt = computed(() => {
       if (nearby.type.sub === 'music') return 'Dance'
       if (isBasketballSpot(nearby)) return 'Play basketball'
       if (isFiringRangeSpot(nearby)) return 'Play firing range'
+      if (isArtSpot(nearby)) return 'Paint'
       return 'Inspect'
     }
   }
@@ -985,6 +961,7 @@ function readState() {
     consumption: props.state?.consumption,
     basketball: props.state?.basketball,
     firingRange: props.state?.firingRange,
+    artRevision: props.state?.artRevision,
     hidingMs: props.state?.hidingMs,
     hidingCooldownMs: props.state?.hidingCooldownMs,
     actors: props.state?.actors ?? [],
@@ -1295,21 +1272,16 @@ defineExpose({ readState })
       :play-sounds="playSounds" :reconnecting="reconnecting" @close="interact" />
     <FiringRangeGame v-if="state?.firingRange && !pauseScreen" :round="state.firingRange" :server-time="state.serverTime"
       :lock-aim="lockFiringRange" :play-sounds="playSounds" :reconnecting="reconnecting" @close="interact" />
-    <dialog ref="pauseDialog" class="park-pause-dialog" :class="{ 'park-controls-dialog': pauseScreen === 'controls' }"
+    <ArtPainting v-if="state?.artRevision != null && !pauseScreen" :revision="state.artRevision"
+      :command="command" :reconnecting="reconnecting" @close="interact" />
+    <dialog ref="pauseDialog" class="park-pause-dialog"
+      :class="{ 'park-settings-dialog': pauseScreen === 'settings', 'park-controls-dialog': pauseScreen === 'controls' }"
       :aria-label="pauseScreen === 'settings' ? 'Settings' : pauseScreen === 'controls' ? 'Controls' : 'Pause menu'"
       @cancel.prevent="cancelPause">
       <AudioSettings v-if="pauseScreen === 'settings'" ref="settingsPanel" v-model="audioSettings" @back="backToPause" />
       <section v-else-if="pauseScreen === 'controls'" class="park-pause-menu park-controls-panel">
         <h2 ref="controlsHeading" tabindex="-1">Controls</h2>
-        <div v-for="group in controlGroups" :key="group.title">
-          <h3>{{ group.title }}</h3>
-          <dl>
-            <div v-for="[input, action] in group.bindings" :key="action">
-              <dt><kbd>{{ input }}</kbd></dt>
-              <dd>{{ action }}</dd>
-            </div>
-          </dl>
-        </div>
+        <ControlGuide />
         <button type="button" class="glass-button park-button" @click="backToPause">Back</button>
       </section>
       <section v-else class="park-pause-menu">
@@ -2378,37 +2350,7 @@ defineExpose({ readState })
 }
 
 .park-controls-dialog { width: min(calc(100% - 28px), 29rem); }
-
-.park-controls-panel h3 {
-  margin: 0 0 5px;
-  font-size: 0.94rem;
-}
-
-.park-controls-panel dl {
-  display: grid;
-  gap: 5px;
-  margin: 0;
-  font-size: 0.875rem;
-}
-
-.park-controls-panel dl > div {
-  display: grid;
-  grid-template-columns: minmax(6.75rem, 0.8fr) 2fr;
-  align-items: start;
-  gap: 8px;
-}
-
-.park-controls-panel kbd {
-  display: inline-block;
-  padding: 1px 5px;
-  border: 1px solid #ffdfba65;
-  border-radius: 5px;
-  background: #251e25ee;
-  font: inherit;
-  font-weight: 700;
-}
-
-.park-controls-panel dd { margin: 0; }
+.park-settings-dialog { width: min(calc(100% - 28px), 30rem); }
 
 .park-pause-status {
   margin: 0;

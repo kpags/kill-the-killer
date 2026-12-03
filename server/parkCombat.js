@@ -19,6 +19,7 @@ import { hasPerk } from '../shared/perks.js'
 import { batItem, inventory, inventoryCategory, itemCooldownMs, itemSkillCooldownMs, knifeItem, pistolItem, spearItem } from '../shared/inventory.js'
 import { tearGasAccidentalRespawnMs } from '../shared/smoke.js'
 import { reportCityKill } from './cityPolice.js'
+import { isModalActivity } from '../shared/parkActivity.js'
 
 const stopped = { x: 0, y: 0, sprint: false, until: 0 }
 const pick = (values, random) => values[Math.floor(random() * values.length)] ?? null
@@ -114,7 +115,7 @@ export function refreshParkTargets(game, now, initial = false) {
 
 function releaseActivity(actor) {
   Object.assign(actor, { spotId: null, seatSlot: null, hideUntil: 0, actionStartedAt: null,
-    basketball: null, firingRange: null, input: stopped })
+    basketball: null, firingRange: null, artUpload: null, input: stopped })
 }
 
 function beginCombat(actor, pose, now, { startedAt = now, endsAt = startedAt + animationDuration(actor.color, pose), ...extra } = {}) {
@@ -417,7 +418,7 @@ function cancelPendingSkill(actor, now) {
 
 export function startParkItemSkill(game, playerId, now) {
   const actor = game.players.get(playerId)
-  if (!isLiving(actor) || actor.combat || ['consume', 'basketball', 'firing-range'].includes(actor.mode) || game.result) {
+  if (!isLiving(actor) || actor.combat || actor.mode === 'consume' || isModalActivity(actor.mode) || game.result) {
     return 'You cannot activate an item skill right now.'
   }
   if (actor.penaltyUntil > now) return 'Items are disabled during a penalty.'
@@ -438,7 +439,7 @@ export function stopParkItemSkill(game, playerId, now) {
 
 export function equipParkItem(game, playerId, itemId, now = performance.now()) {
   const actor = game.players.get(playerId)
-  if (!isLiving(actor) || actor.combat || ['consume', 'basketball', 'firing-range'].includes(actor.mode) || game.result) {
+  if (!isLiving(actor) || actor.combat || actor.mode === 'consume' || isModalActivity(actor.mode) || game.result) {
     return 'You cannot equip an item right now.'
   }
   if (typeof itemId !== 'string' || !actor.inventory.includes(itemId)) return 'That item is unavailable.'
@@ -450,7 +451,7 @@ function attackBlock(game, actor, now) {
   if (!isLiving(actor)) return 'You cannot attack right now.'
   if (game.result) return 'The match has ended.'
   if (actor.penaltyUntil > now) return 'Items are disabled during a penalty.'
-  if (actor.combat || ['consume', 'basketball', 'firing-range'].includes(actor.mode)) return 'Wait for your current action to finish.'
+  if (actor.combat || actor.mode === 'consume' || isModalActivity(actor.mode)) return 'Wait for your current action to finish.'
 }
 
 function attackVisionBlock(game, actor, now) {

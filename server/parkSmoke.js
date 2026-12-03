@@ -3,6 +3,7 @@ import { deployedUtilityIds, flashbangItem, inventory, itemCooldownMs, smokeItem
 import { hasPerk } from '../shared/perks.js'
 import { flashbangBlindMs, flashbangRadius, flashbangSpriteMs, smokeDurationMs, tearGasExposureMs, utilitySizes } from '../shared/smoke.js'
 import { queueParkSound } from './parkSounds.js'
+import { isModalActivity } from '../shared/parkActivity.js'
 
 function inCloud(actor, cloud) {
   if (!isLiving(actor) || actor.area !== cloud.area) return false
@@ -73,7 +74,7 @@ export function useUtilityInPark(game, playerId, itemId, now) {
   if (!deployedUtilityIds.includes(itemId)) return 'That item cannot be deployed.'
   const actor = game.players.get(playerId)
   const { name } = inventory[itemId]
-  if (!isLiving(actor) || actor.combat || ['consume', 'basketball', 'firing-range'].includes(actor.mode) || game.result) {
+  if (!isLiving(actor) || actor.combat || actor.mode === 'consume' || isModalActivity(actor.mode) || game.result) {
     return `You cannot use ${name} right now.`
   }
   if (actor.penaltyUntil > now) return 'Items are disabled during a penalty.'
