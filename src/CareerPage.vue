@@ -1,9 +1,11 @@
 <script setup>
-import { onMounted, onUnmounted, ref, useId } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useId } from 'vue'
 import { clampElo, rankForElo } from '../shared/ranking.js'
 import { accountRequest } from './accountApi.js'
 import RankProgress from './RankProgress.vue'
+import RankModel from './RankModel.vue'
 import TabStrip from './TabStrip.vue'
+import { rankArt } from './rankArt.js'
 
 const emit = defineEmits(['back', 'check-session'])
 const id = useId()
@@ -12,6 +14,7 @@ const heading = ref(null)
 const loading = ref(true)
 const failure = ref('')
 const elo = ref(null)
+const model = computed(() => elo.value == null ? null : rankArt(rankForElo(elo.value).id))
 const tabs = { rank: 'Rank', level: 'Level', missions: 'Past Missions' }
 let disposed = false
 
@@ -58,7 +61,10 @@ defineExpose({
         <p role="status">{{ failure }}</p>
         <button type="button" class="glass-button" @click="loadRank">Retry</button>
       </div>
-      <RankProgress v-else-if="elo != null" :elo="elo" />
+      <div v-else-if="elo != null" class="career-rank-details">
+        <RankModel v-if="model" class="career-rank-model" :art="model" />
+        <RankProgress :elo="elo" />
+      </div>
     </section>
     <button type="button" class="glass-button career-back" @click="emit('back')">Back</button>
   </main>
@@ -84,10 +90,27 @@ h1 { margin: 0 0 12px; font-size: clamp(1.35rem, 5vmin, 2.5rem); }
   align-items: center;
   justify-items: stretch;
 }
-.career-rank > div:not(.rank-progress), .career-rank > p {
+.career-rank > div:not(.career-rank-details), .career-rank > p {
   padding: 12px;
   border-radius: 14px;
   background: #160f14da;
 }
+.career-rank-details {
+  display: grid;
+  justify-items: center;
+  gap: clamp(10px, 2.5dvh, 24px);
+}
+.career-rank-model {
+  width: min(100%, clamp(84px, 29dvh, 232px));
+  aspect-ratio: 1;
+}
 .career-back { width: min(100%, 12rem); }
+
+@media (max-height: 490px) {
+  .career { gap: 8px; padding: 12px 16px; }
+  .career-header h1 { margin-bottom: 6px; }
+  .career-rank-details { gap: 8px; }
+  .career-rank-model { width: min(100%, clamp(75px, 25dvh, 130px)); }
+  .career-back { min-height: 44px; }
+}
 </style>

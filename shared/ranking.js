@@ -4,14 +4,14 @@ export const rankAnimationMs = 1200
 export const rankExitMs = 30_000
 
 const ranks = [
-  { name: 'Unpaid Intern', min: 1, max: 100 },
-  { name: 'Junior Eliminator', min: 101, max: 200 },
-  { name: 'Human Removal Associate', min: 201, max: 300 },
-  { name: 'Senior Problem Solver', min: 301, max: 400 },
-  { name: 'Termination Manager', min: 401, max: 500 },
-  { name: 'Director of Casualties', min: 501, max: 600 },
-  { name: 'Chief Elimination Officer', min: 601, max: 700 },
-  { name: 'CEO of Death', min: 701, max: 850 },
+  { id: 'unpaid_intern', name: 'Unpaid Intern', min: 1, max: 100 },
+  { id: 'junior_eliminator', name: 'Junior Eliminator', min: 101, max: 200 },
+  { id: 'human_removal_associate', name: 'Human Removal Associate', min: 201, max: 300 },
+  { id: 'senior_problem_solver', name: 'Senior Problem Solver', min: 301, max: 400 },
+  { id: 'termination_manager', name: 'Termination Manager', min: 401, max: 500 },
+  { id: 'director_of_casualties', name: 'Director of Casualties', min: 501, max: 600 },
+  { id: 'chief_elimination_officer', name: 'Chief Elimination Officer', min: 601, max: 700 },
+  { id: 'ceo_of_death', name: 'CEO of Death', min: 701, max: 850 },
 ]
 
 export function clampElo(elo) {
@@ -20,6 +20,10 @@ export function clampElo(elo) {
 
 export function rankForElo(elo) {
   return ranks.find(({ max }) => clampElo(elo) <= max)
+}
+
+export function rankById(id) {
+  return ranks.find((rank) => rank.id === id)
 }
 
 export function eloChange(mode, playerCount, { placement, kills, deaths }) {

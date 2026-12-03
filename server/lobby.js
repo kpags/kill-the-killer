@@ -86,6 +86,7 @@ export function createLobbyServer({
       slots: room.slots.map((player) => player && ({
         id: player.id,
         name: player.name,
+        ...(!player.isBot && player.rankId && { rankId: player.rankId }),
         ready: player.ready,
         isBot: player.isBot,
         connected: player.isBot || Boolean(player.socket),
@@ -229,6 +230,7 @@ export function createLobbyServer({
       token: randomBytes(32).toString('hex'),
       accountId: socket.account.id,
       name: socket.account.username,
+      rankId: socket.account.rankId,
       ready: false,
       isBot: false,
       perks: normalizePerkSlots(perks),
@@ -242,7 +244,7 @@ export function createLobbyServer({
     return player
   }
 
-  function handle(socket, message) {
+  async function handle(socket, message) {
     const { requestId, type } = message
     const result = (fields = {}) => send(socket, { type: 'result', requestId, ...fields })
     const reject = (error, code) => result({ error, code })
@@ -257,6 +259,13 @@ export function createLobbyServer({
 
     if (type === 'create' || type === 'join' || type === 'join_public' || type === 'resume') {
       if (player) return reject('Leave your current room first.')
+      try {
+        if (!await refreshAccount(socket)) return
+      } catch {
+        return reject('Account verification is unavailable.')
+      }
+      if (socket.readyState !== WebSocket.OPEN) return
+      if (socket.player) return reject('Leave your current room first.')
 
       if (type === 'resume') {
         const member = sessions.get(message.token)
@@ -272,6 +281,7 @@ export function createLobbyServer({
         }
         socket.player = member
         member.socket = socket
+        member.rankId = socket.account.rankId
         return confirmMembership(member)
       }
 
@@ -457,6 +467,24 @@ export function createLobbyServer({
     socket.close(4401, 'Log in to continue')
   }
 
+  function refreshAccount(socket) {
+    socket.accountCheck ??= authenticate(socket.accountCookie).then((account) => {
+      if (socket.readyState !== WebSocket.OPEN || !socket.account) return false
+      if (account?.id !== socket.account.id) {
+        endAccountSession(socket)
+        return false
+      }
+      socket.account = account
+      const member = socket.player
+      if (member && member.rankId !== account.rankId) {
+        member.rankId = account.rankId
+        if (!member.room.game) broadcast(member.room)
+      }
+      return true
+    }).finally(() => { socket.accountCheck = null })
+    return socket.accountCheck
+  }
+
   server.on('connection', (socket, request) => {
     socket.account = request.account
     socket.accountCookie = request.headers.cookie
@@ -476,7 +504,12 @@ export function createLobbyServer({
         }
         return
       }
-      if (message && Number.isSafeInteger(message.requestId)) handle(socket, message)
+      if (message && Number.isSafeInteger(message.requestId)) {
+        handle(socket, message).catch(() => {
+          logger.error('Could not handle room command.')
+          send(socket, { type: 'result', requestId: message.requestId, error: 'The room request failed.' })
+        })
+      }
     })
     socket.on('close', () => {
       const player = socket.player
@@ -508,10 +541,7 @@ export function createLobbyServer({
         endAccountSession(socket)
         continue
       }
-      authenticate(socket.accountCookie).then((account) => {
-        if (socket.readyState !== WebSocket.OPEN) return
-        if (account?.id !== socket.account?.id) endAccountSession(socket)
-      }, () => socket.close(1013, 'Account service unavailable'))
+      refreshAccount(socket).catch(() => socket.close(1013, 'Account service unavailable'))
     }
   }, authRefreshMs)
   refreshAccounts.unref()

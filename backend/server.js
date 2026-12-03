@@ -1,5 +1,6 @@
 import { createServer } from 'node:http'
 import { timingSafeEqual } from 'node:crypto'
+import { rankForElo } from '../shared/ranking.js'
 import { formatSessionCookie, hashPassword, hashToken, newAccountKey, newToken, normalizeAccountKey,
   normalizeEmail, readSessionCookie, sessionSeconds, validPassword, validUsername, verifyPassword } from './security.js'
 
@@ -149,7 +150,8 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
     if (request.method === 'GET' && path === '/api/auth/session') {
       const session = token && await accounts.findSession(hashToken(token))
       if (!session) throw new RequestError(401, 'Log in to continue.')
-      return send(response, 200, { user: { id: session.id, username: session.username }, expiresAt: session.expires_at })
+      const rankId = Number.isInteger(session.elo) ? rankForElo(session.elo).id : undefined
+      return send(response, 200, { user: { id: session.id, username: session.username, rankId }, expiresAt: session.expires_at })
     }
     if (request.method === 'GET' && path === '/api/auth/rank') {
       const session = token && await accounts.findSession(hashToken(token))

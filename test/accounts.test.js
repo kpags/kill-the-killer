@@ -71,12 +71,14 @@ test('Career reads the signed-in account and rank settlement requires a service 
   const { accounts, get, url } = await setup(context, { rankServiceToken: 'test-settlement-token' })
   const token = newToken()
   const [first, second] = [randomUUID(), randomUUID()]
-  accounts.sessions.set(hashToken(token), { id: first, elo: 701, expires_at: new Date(Date.now() + 60_000) })
+  accounts.sessions.set(hashToken(token), { id: first, username: 'CareerPlayer', elo: 701, expires_at: new Date(Date.now() + 60_000) })
   const cookie = `ktk_session=${token}`
   assert.equal((await get('/api/auth/rank')).status, 401)
   const loaded = await get('/api/auth/rank', cookie)
   assert.equal(loaded.status, 200)
   assert.deepEqual(await loaded.json(), { elo: 701 })
+  const session = await (await get('/api/auth/session', cookie)).json()
+  assert.deepEqual(session.user, { id: first, username: 'CareerPlayer', rankId: 'ceo_of_death' })
 
   let submitted = null
   accounts.settleRankedMatch = async (match) => {

@@ -1,4 +1,4 @@
-import { clampElo } from '../shared/ranking.js'
+import { clampElo, rankById } from '../shared/ranking.js'
 
 export function createAccountVerifier(apiOrigin) {
   const sessionUrl = new URL('/api/auth/session', apiOrigin)
@@ -13,7 +13,7 @@ export function createAccountVerifier(apiOrigin) {
     const { user, expiresAt } = await response.json()
     const expires = Date.parse(expiresAt)
     if (!user?.id || !user.username || !Number.isFinite(expires) || expires <= Date.now()) return null
-    return { id: user.id, username: user.username, expiresAt: expires }
+    return { id: user.id, username: user.username, expiresAt: expires, rankId: rankById(user.rankId)?.id }
   }
 }
 

@@ -1,7 +1,9 @@
 <script setup>
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { capacity, compareMaps, mapName, normalizePlayerName, roomStartError, roomTypes } from '../shared/lobbyRules.js'
 import gameModes from '../data/game_modes.json'
+import RankModel from './RankModel.vue'
+import { rankArt } from './rankArt.js'
 
 const props = defineProps({
   room: { type: Object, required: true },
@@ -37,6 +39,69 @@ const selectedMode = computed(() => modes.find(({ id }) => id === props.room.sel
 const selectedMap = computed(() => maps.find(({ id }) => id === props.room.selectedMapId))
 const playerCount = computed(() => props.room.slots.filter(Boolean).length)
 const startError = computed(() => roomStartError(props.room.slots, props.room.roomType))
+const slotArt = computed(() => props.room.slots.map((player) => player && !player.isBot ? rankArt(player.rankId) : null))
+const hoveredRank = ref(null)
+const focusedRank = ref(null)
+const previewSlot = computed(() => hoveredRank.value ?? focusedRank.value)
+const previewArt = computed(() => {
+  const slot = previewSlot.value
+  return slot && props.room.slots[slot.index]?.id === slot.playerId ? slotArt.value[slot.index] : null
+})
+const previewPosition = ref(null)
+
+function setRankPreview(source, index, event) {
+  if (!slotArt.value[index]) return
+  source.value = { index, playerId: props.room.slots[index].id, element: event.currentTarget }
+}
+
+function hoverRank(index, event) {
+  if (event.pointerType !== 'touch') setRankPreview(hoveredRank, index, event)
+}
+
+function focusRank(index, event) {
+  if (event.target.matches(':focus-visible')) setRankPreview(focusedRank, index, event)
+}
+
+function blurRank(event) {
+  if (!event.currentTarget.contains(event.relatedTarget)) focusedRank.value = null
+}
+
+function clearRankPreview() {
+  hoveredRank.value = null
+  focusedRank.value = null
+}
+
+function positionRankPreview() {
+  if (!previewArt.value) {
+    previewPosition.value = null
+    return
+  }
+  const bounds = previewSlot.value.element.getBoundingClientRect()
+  const width = document.documentElement.clientWidth
+  const height = document.documentElement.clientHeight
+  const inset = 8
+  if (bounds.bottom <= 0 || bounds.top >= height || bounds.width === 0) {
+    previewPosition.value = null
+    return
+  }
+  const preferredSize = Math.min(176, height * 0.42, width - inset * 2)
+  const spaceAbove = bounds.top + 4 - inset
+  const size = spaceAbove >= 128 ? Math.min(preferredSize, spaceAbove) : preferredSize
+  const left = Math.max(inset, Math.min(bounds.left + (bounds.width - size) / 2, width - size - inset))
+  const above = bounds.top - size + 4
+  const top = Math.max(inset, Math.min(above >= inset ? above : bounds.bottom - 4, height - size - inset))
+  previewPosition.value = { width: `${size}px`, left: `${left}px`, top: `${top}px` }
+}
+
+watch([previewSlot, previewArt], positionRankPreview, { flush: 'post' })
+onMounted(() => {
+  window.addEventListener('resize', positionRankPreview)
+  window.addEventListener('scroll', positionRankPreview, true)
+})
+onUnmounted(() => {
+  window.removeEventListener('resize', positionRankPreview)
+  window.removeEventListener('scroll', positionRankPreview, true)
+})
 
 function canEdit(player) {
   return isHost.value && player.isBot
@@ -174,6 +239,7 @@ function readState() {
     slots: props.room.slots,
     playerId: props.playerId,
     reconnecting: props.reconnecting,
+    rankPreview: previewPosition.value ? previewArt.value?.name ?? null : null,
     copyStatus: copyStatus.value || null,
   }
 }
@@ -182,7 +248,7 @@ defineExpose({ focusHeading, readState })
 </script>
 
 <template>
-  <main class="room game-scene">
+  <main class="room game-scene" @keydown.esc="clearRankPreview">
     <div class="room-content">
       <header class="room-heading">
         <h1 ref="heading" class="room-title" tabindex="-1">Room</h1>
@@ -257,7 +323,12 @@ defineExpose({ focusHeading, readState })
           <section class="room-pane" aria-labelledby="room-players">
             <h2 id="room-players">Players</h2>
             <ol class="room-slots" role="list">
-              <li v-for="(player, index) in room.slots" :key="index" class="player-slot">
+              <li v-for="(player, index) in room.slots" :key="index" class="player-slot"
+                :tabindex="slotArt[index] ? 0 : undefined"
+                :aria-label="slotArt[index] ? `${player.name}, ${slotArt[index].name}` : undefined"
+                @pointerenter="hoverRank(index, $event)" @pointerleave="hoveredRank = null"
+                @focusin="focusRank(index, $event)" @focusout="blurRank">
+                <img v-if="slotArt[index]" class="slot-rank-still" :src="slotArt[index].still" alt="" aria-hidden="true" draggable="false">
                 <span class="slot-number" :aria-label="`Slot ${index + 1}`">{{ index + 1 }}</span>
                 <div v-if="player && canEdit(player)" :key="player.id" class="player-info">
                   <label class="player-label" :for="`player-name-${index}`">
@@ -314,6 +385,9 @@ defineExpose({ focusHeading, readState })
       </div>
     </div>
   </main>
+  <Teleport to="body">
+    <RankModel v-if="previewArt && previewPosition" class="room-rank-preview" :art="previewArt" :style="previewPosition" />
+  </Teleport>
 </template>
 
 <style scoped>
@@ -541,6 +615,8 @@ h2 {
 }
 
 .player-slot {
+  position: relative;
+  isolation: isolate;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: minmax(64px, auto) auto;
@@ -552,6 +628,26 @@ h2 {
   border: 1px solid #ffdfba42;
   border-radius: 15px;
   background: linear-gradient(120deg, #ffdfba21, #30181063);
+}
+
+.player-slot:focus-visible { outline: 2px solid #fff6e5; outline-offset: -2px; }
+
+.slot-rank-still {
+  position: absolute;
+  z-index: -1;
+  inset-block: 0;
+  inset-inline-end: 10%;
+  width: min(70%, 10rem);
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+.room-rank-preview {
+  position: fixed;
+  z-index: 20;
+  aspect-ratio: 1;
 }
 
 .slot-number {

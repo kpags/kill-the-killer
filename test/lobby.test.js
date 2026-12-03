@@ -171,6 +171,37 @@ test('Ranked is host-selected and human-only, including bot removal and public l
   assert.equal((await host.command('add_bot', { index: 2 })).error, undefined)
 })
 
+test('human room slots share their saved rank ID and refresh on entry, account recheck, and reconnect', async (context) => {
+  const ranks = new Map([['Host', 'unpaid_intern'], ['Guest', 'ceo_of_death']])
+  const connect = await setup(context, {
+    authRefreshMs: 100,
+    async authenticate(cookie) {
+      const username = decodeURIComponent(cookie.split('=')[1])
+      return { id: username, username, expiresAt: Date.now() + 60_000, rankId: ranks.get(username) }
+    },
+  })
+  const host = await connect('Host')
+  ranks.set('Host', 'junior_eliminator')
+  const created = await host.command('create', { rankId: 'ceo_of_death' })
+  assert.equal(created.room.slots[0].rankId, 'junior_eliminator')
+  const guest = await connect('Guest')
+  const joined = await guest.command('join', { code: created.room.code })
+  assert.equal(joined.room.slots[1].rankId, 'ceo_of_death')
+  assert.equal(Object.hasOwn(joined.room.slots[0], 'elo'), false)
+  assert.equal(Object.hasOwn((await guest.command('list_rooms')).rooms[0], 'rankId'), false)
+  await host.command('add_bot', { index: 2 })
+  const { room } = await guest.waitFor(({ room }) => room?.slots[2]?.isBot)
+  assert.equal(Object.hasOwn(room.slots[2], 'rankId'), false)
+  ranks.set('Host', 'senior_problem_solver')
+  await guest.waitFor(({ room }) => room?.slots[0]?.rankId === 'senior_problem_solver')
+
+  guest.socket.close()
+  ranks.set('Guest', 'chief_elimination_officer')
+  const reconnected = await guest.reconnect()
+  const resumed = await reconnected.command('resume', { token: joined.token })
+  assert.equal(resumed.room.slots[1].rankId, 'chief_elimination_officer')
+})
+
 test('Ranked sends private saved results, restores them on reconnect, and closes after the results deadline', {
   timeout: 8500,
 }, async (context) => {

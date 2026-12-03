@@ -6,6 +6,7 @@
 - **Create** opens a new public room. The eye beside **Room** lets the host switch between public and private. Private rooms are accessed using the invite code through the lobby's **Join** button.
 - New rooms start in **Chill**, which supports humans and bots and returns players to Home after the winner sequence. The host can choose **Ranked** in the room header. Ranked requires at least two distinct human accounts and disables bots. Confirm switching to Ranked to remove any existing bots. Changing the room type clears all human ready states.
 - The lobby shows each public room's **Ranked** or **Chill** badge beside the host's name. The room type is locked once the match begins.
+- Human player slots show a faint still of the player's saved rank model. Hover or focus a slot to see its floating animation. Reduced-motion mode uses a still preview.
 
 ## Map distance
 
@@ -96,7 +97,7 @@ A successful nonlethal punch or stun immediately deducts 10 Profile points from 
 | Chief Elimination Officer | 601–700 |
 | CEO of Death | 701–850 |
 
-Accounts start at 1 Elo and stay within 1–850 Elo. **Career** on Home shows the current rank, Elo, and progress through the rank. **Level** and **Past Missions** are coming soon.
+Accounts start at 1 Elo and stay within 1–850 Elo. **Career** on Home shows the animated rank model, the current rank, and the Elo fraction inside the progress bar. Reduced-motion mode uses a still model. **Level** and **Past Missions** are coming soon.
 
 ### Match performance
 
@@ -354,6 +355,10 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - Combat stamina deductions remain pending.
 
 ## Change log
+
+- 2026-12-03 — Added transparent animated rank models to Career and still rank backgrounds with floating previews to human room slots.
+
+- 2026-12-03 — Added transparent animated rank models to Career and still rank backgrounds with floating previews to human room slots.
 
 - 2026-12-03 — Added Ranked and Chill rooms, account Elo, Career rank progress, and private post-match Elo results.
 
