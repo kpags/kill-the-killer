@@ -1,0 +1,49 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../generated"
+  moduleFormat        = "esm"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// The game SQL migrations own these tables. This client projects only admin-visible data.
+model Player {
+  id        String              @id @db.Uuid
+  username  String
+  email     String
+  elo       Int
+  createdAt DateTime            @map("created_at") @db.Timestamptz(6)
+  results   RankedMatchPlayer[]
+
+  @@map("users")
+}
+
+model RankedMatch {
+  id        String              @id @db.Uuid
+  modeId    String              @map("mode_id")
+  settledAt DateTime            @map("settled_at") @db.Timestamptz(6)
+  results   RankedMatchPlayer[]
+
+  @@map("ranked_matches")
+}
+
+model RankedMatchPlayer {
+  matchId   String      @map("match_id") @db.Uuid
+  accountId String      @map("account_id") @db.Uuid
+  placement Int
+  score     Int
+  kills     Int
+  deaths    Int
+  penalties Int
+  forfeited Boolean
+  eloBefore Int         @map("elo_before")
+  eloAfter  Int         @map("elo_after")
+  match     RankedMatch @relation(fields: [matchId], references: [id])
+  player    Player      @relation(fields: [accountId], references: [id])
+
+  @@id([matchId, accountId])
+  @@map("ranked_match_players")
+}

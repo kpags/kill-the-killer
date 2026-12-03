@@ -3,12 +3,14 @@
 from argparse import ArgumentParser
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageSequence
-
-from prepare_park_art import fill_cutouts
+from PIL import Image, ImageChops, ImageDraw, ImageSequence
 
 
 SOURCE = Path(__file__).resolve().parents[1] / "assets" / "animation" / "ranks"
+ENCLOSED_GAPS = {
+    "human_removal_associate": (0, 125, 170, 290),
+    "unpaid_intern": (0, 126, 166, 245),
+}
 
 
 def remove_edge_fragments(mask):
@@ -32,32 +34,25 @@ def remove_edge_fragments(mask):
     return mask
 
 
-def display_frame(source):
+def display_frame(source, gap):
     frame = source.convert("RGBA")
     red, green, blue, alpha = frame.split()
-    brightest = ImageChops.lighter(ImageChops.lighter(red, green), blue)
-    ink = brightest.point(lambda value: 255 if value >= 4 else 0)
-
-    # The GIF matte is pure black. Include the near-black ink, then bridge
-    # narrow breaks where the outline and matte share the same palette color.
-    ink = ink.filter(ImageFilter.MedianFilter(3))
-    closed = ink.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MinFilter(9))
-    subject = fill_cutouts(closed).filter(ImageFilter.GaussianBlur(2))
-    subject = subject.point(lambda value: 255 if value >= 128 else 0)
-    subject = remove_edge_fragments(subject)
-    matte = subject.filter(ImageFilter.MaxFilter(3)).filter(ImageFilter.GaussianBlur(2))
-    matte = matte.point(lambda value: 255 if value >= 128 else 0)
-    matte = matte.filter(ImageFilter.GaussianBlur(0.65))
-    matte = matte.point(lambda value: 0 if value < 8 else 255 if value > 247 else value)
-    colors = Image.new("RGB", frame.size, (10, 11, 15))
-    colors.paste(frame.convert("RGB"), mask=subject.filter(ImageFilter.MinFilter(3)))
-
-    # Despeckle color only at the rim. Keep the original detail deeper
-    # inside the silhouette, and keep opacity independent of color.
-    display = colors.filter(ImageFilter.MedianFilter(5))
-    display.paste(colors, mask=matte.filter(ImageFilter.MinFilter(9)))
-    display.putalpha(ImageChops.darker(alpha, matte))
-    return display
+    minimum_channel = ImageChops.darker(ImageChops.darker(red, green), blue)
+    background = minimum_channel.point(lambda value: 255 if value >= 200 else 0)
+    width, height = frame.size
+    exterior = Image.new("L", (width + 2, height + 2), 255)
+    exterior.paste(background, (1, 1))
+    # Removing only edge-connected white keeps highlights inside the model.
+    ImageDraw.floodfill(exterior, (0, 0), 128)
+    mask = exterior.crop((1, 1, width + 1, height + 1))
+    matte = mask.point(lambda value: 0 if value == 128 else 255)
+    if gap:
+        # In these poses the limbs can close around a patch of the background.
+        enclosed = mask.crop(gap).point(lambda value: 255 if value == 255 else 0)
+        matte.paste(0, gap, enclosed)
+    matte = remove_edge_fragments(matte)
+    frame.putalpha(ImageChops.darker(alpha, matte))
+    return frame
 
 
 def gif_frame(frame):
@@ -74,19 +69,9 @@ def build_rank(source, output):
         durations = []
         frames = []
         loop = image.info.get("loop", 0)
-        ground_edge = None
-        for index, frame in enumerate(ImageSequence.Iterator(image)):
+        for frame in ImageSequence.Iterator(image):
             durations.append(frame.info["duration"])
-            if source.stem == "human_removal_associate":
-                # The ground is stationary. Use its clean first-frame edge
-                # where a neighboring sprite cell bleeds into the bottom rows.
-                edge_top = image.height - 16
-                if index == 0:
-                    ground_edge = frame.convert("RGBA").crop((0, edge_top, image.width, image.height))
-                elif index in (10, 12, 13, 14, 15):
-                    frame = frame.convert("RGBA")
-                    frame.paste(ground_edge, (0, edge_top))
-            frames.append(display_frame(frame))
+            frames.append(display_frame(frame, ENCLOSED_GAPS.get(source.stem)))
 
     frames[0].save(output / f"{source.stem}.webp", lossless=True)
     first, *rest = map(gif_frame, frames)

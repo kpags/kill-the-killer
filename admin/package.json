@@ -1,0 +1,28 @@
+{
+  "name": "kill-the-killer-admin",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "prisma generate",
+    "bundle": "node --input-type=module -e \"import { createDashboard } from './dashboard.js'; await createDashboard({}).initialize()\"",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@adminjs/express": "6.1.1",
+    "@adminjs/design-system": "4.1.1",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "adminjs": "7.8.17",
+    "connect-pg-simple": "10.0.0",
+    "express": "4.22.3",
+    "express-formidable": "1.2.0",
+    "express-rate-limit": "8.7.5",
+    "express-session": "1.18.2",
+    "pg": "8.23.1",
+    "react": "18.3.1",
+    "tslib": "2.8.1"
+  },
+  "devDependencies": {
+    "prisma": "7.10.1"
+  }
+}

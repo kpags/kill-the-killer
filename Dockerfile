@@ -23,6 +23,29 @@ COPY assets/gameplay/atlases.json ./assets/gameplay/atlases.json
 USER node
 CMD ["node", "server/index.js"]
 
+FROM node:24-bookworm-slim AS admin-setup
+WORKDIR /app
+COPY --from=dependencies /app/node_modules ./node_modules
+COPY package.json ./
+COPY admin/setupDatabase.js ./admin/setupDatabase.js
+USER node
+CMD ["node", "admin/setupDatabase.js"]
+
+FROM node:24-bookworm-slim AS admin
+WORKDIR /app/admin
+COPY admin/package.json admin/package-lock.json ./
+COPY admin/prisma ./prisma
+RUN npm ci && npm run generate && npm prune --omit=dev
+COPY admin ./
+COPY backend/security.js /app/backend/security.js
+COPY package.json /app/package.json
+ENV NODE_ENV=production
+RUN npm run bundle
+ENV ADMIN_JS_SKIP_BUNDLE=true
+ENV ADMIN_LISTEN_HOST=0.0.0.0
+USER node
+CMD ["node", "server.js"]
+
 FROM node:24-bookworm-slim AS build-frontend
 WORKDIR /app
 COPY package.json package-lock.json ./

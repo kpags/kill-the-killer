@@ -15,6 +15,9 @@ server {
     try_files $uri $uri/ /index.html;
   }
 
+  location = /admin { return 404; }
+  location ^~ /admin/ { return 404; }
+
   location /api/ {
     client_max_body_size 16k;
     set $backend_upstream backend:${BACKEND_PORT};

@@ -3,3 +3,5 @@ dist/
 output/
 oci_keys/
 .env
+admin/generated/
+admin/.adminjs/
