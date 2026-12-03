@@ -1,8 +1,12 @@
 export const capacity = 6
+export const roomTypes = { ranked: 'Ranked', chill: 'Chill' }
 
-export function roomStartError(slots) {
+export function roomStartError(slots, roomType = 'chill') {
   const players = slots.filter(Boolean)
-  if (players.length < 2) return 'Add a bot or invite another player to start.'
+  if (roomType === 'ranked' && players.some((player) => player.isBot)) return 'Ranked rooms are for human players.'
+  if (players.length < 2) return roomType === 'ranked'
+    ? 'Invite another human player to start a Ranked match.'
+    : 'Add a bot or invite another player to start.'
   if (players.some((player) => !player.isBot && (!player.connected || !player.ready))) {
     return 'All human players must be connected and ready.'
   }

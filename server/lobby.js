@@ -1,7 +1,8 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { WebSocket, WebSocketServer } from 'ws'
-import { capacity, compareMaps, normalizeInviteCode, normalizePlayerName, roomStartError } from '../shared/lobbyRules.js'
+import { capacity, compareMaps, normalizeInviteCode, normalizePlayerName, roomStartError, roomTypes } from '../shared/lobbyRules.js'
+import { rankAnimationMs, rankExitMs } from '../shared/ranking.js'
 import { playableMapIds } from '../shared/park.js'
 import { winnerDisplayMs } from '../shared/combat.js'
 import { createParkSession, interactInPark, lockFiringRangeInPark, parkView, playParkAction, setParkInput,
@@ -12,6 +13,7 @@ import { useSmokeInPark, useUtilityInPark } from './parkSmoke.js'
 import { normalizeInventorySlots } from '../shared/inventory.js'
 import { normalizePerkSlots } from '../shared/perks.js'
 import { readParkArt, uploadParkArt } from './parkArt.js'
+import { rankedMatchResults, trackRankedMatch } from './parkRanking.js'
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 const modeIds = Object.keys(JSON.parse(readFileSync(new URL('../data/game_modes.json', import.meta.url), 'utf8')))
@@ -33,10 +35,15 @@ export function createLobbyServer({
   availableMapIds = mapIds,
   createGame = createParkSession,
   authenticate = async () => null,
+  settleRankedMatch,
+  rankReturnMs = rankExitMs,
+  logger = console,
   authRefreshMs = 30_000,
 } = {}) {
   const rooms = new Map()
   const sessions = new Map()
+  const rankRetries = new Set()
+  let closing = false
 
   function acceptsOrigin(origin, hostHeader) {
     if (!origin || allowedOrigins.includes(origin)) return true
@@ -72,6 +79,7 @@ export function createLobbyServer({
       code: room.code,
       hostId: room.hostId,
       isPublic: room.isPublic,
+      roomType: room.roomType,
       selectedModeId: room.selectedModeId,
       selectedMapId: room.selectedMapId,
       phase: room.game ? 'park' : 'lobby',
@@ -95,7 +103,7 @@ export function createLobbyServer({
     for (const room of rooms.values()) {
       const host = publicHost(room)
       if (host) entries.push({ id: room.publicId, hostName: host.name,
-        playerCount: room.slots.filter(Boolean).length, modeId: room.selectedModeId })
+        playerCount: room.slots.filter(Boolean).length, modeId: room.selectedModeId, roomType: room.roomType })
     }
     return entries
   }
@@ -109,11 +117,54 @@ export function createLobbyServer({
     if (game && !game.result && now >= game.matchEndsAt) advanceParkCombat(game, now)
   }
 
+  function settleGameRank(game) {
+    if (!game.ranking || game.ranking.settlement) return
+    const match = rankedMatchResults(game)
+    const settlement = { startedAt: performance.now(), attempts: 0, results: null }
+    game.ranking.settlement = settlement
+
+    async function attempt() {
+      if (closing) return
+      settlement.attempts++
+      try {
+        const results = await settleRankedMatch(match)
+        settlement.results = new Map(results.map(({ accountId, before, after }) => [accountId, { before, after }]))
+        settlement.readyAt = performance.now()
+      } catch (error) {
+        logger.error('Could not settle ranked match.', { matchId: match.matchId, status: error.status, attempts: settlement.attempts })
+        if (closing || (error.status >= 400 && error.status < 500 && error.status !== 429)
+          || performance.now() - settlement.startedAt >= 300_000) return
+        const timer = setTimeout(() => {
+          rankRetries.delete(timer)
+          attempt()
+        }, Math.min(30_000, 1000 * 2 ** (settlement.attempts - 1)))
+        timer.unref()
+        rankRetries.add(timer)
+      }
+    }
+
+    attempt()
+  }
+
+  function rankResultView(game, player, now) {
+    const winnerEndsAt = game.resultAt + winnerDisplayMs
+    if (!game.ranking || !game.result || now < winnerEndsAt) return undefined
+    const settlement = game.ranking.settlement
+    if (!settlement.results) return { endsAt: winnerEndsAt + rankReturnMs }
+    const startsAt = Math.max(winnerEndsAt, settlement.readyAt)
+    return { ...settlement.results.get(player.accountId), startsAt, endsAt: startsAt + rankAnimationMs + rankReturnMs }
+  }
+
   function broadcastPark(room, now = performance.now()) {
     updateMatchDeadline(room.game, now)
+    if (room.game.result) settleGameRank(room.game)
     if (room.game.result && now >= room.game.resultAt) {
-      room.game.returnHomeAt ??= now + winnerDisplayMs
-      if (now >= room.game.returnHomeAt) {
+      const winnerEndsAt = room.game.resultAt + winnerDisplayMs
+      const settlement = room.game.ranking?.settlement
+      const endsAt = !settlement ? winnerEndsAt : settlement.results
+        ? Math.max(winnerEndsAt, settlement.readyAt) + rankAnimationMs + rankReturnMs
+        : winnerEndsAt + rankReturnMs
+      if (now >= endsAt) {
         closeRoom(room)
         return
       }
@@ -121,6 +172,7 @@ export function createLobbyServer({
     for (const player of room.slots) {
       if (player?.socket && player.socket.bufferedAmount < 32_768) {
         const state = parkView(room.game, player.id, now)
+        state.rankResult = rankResultView(room.game, player, now)
         const sounds = room.game.soundEvents.get(state.area)
           ?.filter(({ listenerId }) => !listenerId || listenerId === player.id)
           .map(({ kind, variant }) => ({ kind, variant }))
@@ -156,8 +208,10 @@ export function createLobbyServer({
 
     const now = performance.now()
     updateMatchDeadline(room.game, now)
+    if (room.game?.result) settleGameRank(room.game)
     room.slots[index] = null
     if (room.game) removeParkPlayer(room.game, player.id, now)
+    if (room.game?.result) settleGameRank(room.game)
     detach(player)
     if (wasHost) {
       const humans = room.slots.filter((member) => member && !member.isBot)
@@ -230,6 +284,7 @@ export function createLobbyServer({
           code,
           publicId: randomUUID(),
           isPublic: true,
+          roomType: 'chill',
           hostId: null,
           selectedModeId: 'last_man_standing',
           selectedMapId: availableMapIds.includes('park') ? 'park' : availableMapIds[0] ?? null,
@@ -252,6 +307,9 @@ export function createLobbyServer({
       }
       if (!room) return reject('Room not found or already closed.')
       if (room.game) return reject('The room has already started playing.')
+      if (room.roomType === 'ranked' && room.slots.some((member) => member?.accountId === socket.account.id)) {
+        return reject('Your account is already in this Ranked room.')
+      }
       const index = room.slots.indexOf(null)
       if (index < 0) return reject('This room is full.')
       return confirmMembership(addHuman(socket, room, index, message))
@@ -302,9 +360,17 @@ export function createLobbyServer({
       case 'start': {
         if (!isHost) return reject('Only the host can start.')
         if (!playableMapIds.includes(room.selectedMapId)) return reject('This map is unavailable for gameplay.')
-        const startError = roomStartError(snapshot(room).slots)
+        const startError = roomStartError(snapshot(room).slots, room.roomType)
         if (startError) return reject(startError)
-        room.game = createGame(room.slots.filter(Boolean), Math.random, room.selectedModeId, performance.now(), room.selectedMapId)
+        const players = room.slots.filter(Boolean)
+        if (room.roomType === 'ranked') {
+          if (!settleRankedMatch) return reject('Ranked is unavailable while rank saving is unconfigured.')
+          if (new Set(players.map(({ accountId }) => accountId)).size !== players.length) {
+            return reject('Ranked requires a different account for each player.')
+          }
+        }
+        room.game = createGame(players, Math.random, room.selectedModeId, performance.now(), room.selectedMapId)
+        if (room.roomType === 'ranked') trackRankedMatch(room.game, randomUUID(), players)
         broadcast(room)
         broadcastPark(room)
         return result()
@@ -314,6 +380,25 @@ export function createLobbyServer({
         if (!modeIds.includes(message.modeId)) return reject('That mode is unavailable.')
         room.selectedModeId = message.modeId
         break
+      case 'set_room_type': {
+        if (!isHost) return reject('Only the host can change the room type.')
+        const { roomType, removeBots } = message
+        if (typeof roomType !== 'string' || !Object.hasOwn(roomTypes, roomType)) return reject('Choose Ranked or Chill.')
+        if (roomType === room.roomType) return result()
+        const humans = room.slots.filter((member) => member && !member.isBot)
+        if (roomType === 'ranked') {
+          if (new Set(humans.map(({ accountId }) => accountId)).size !== humans.length) {
+            return reject('Ranked requires a different account for each player.')
+          }
+          if (room.slots.some((member) => member?.isBot)) {
+            if (removeBots !== true) return reject('Confirm removal of all bots to switch to Ranked.')
+            room.slots = room.slots.map((member) => member?.isBot ? null : member)
+          }
+        }
+        room.roomType = roomType
+        for (const member of humans) member.ready = false
+        break
+      }
       case 'set_visibility':
         if (!isHost) return reject('Only the host can change room visibility.')
         if (typeof message.isPublic !== 'boolean') return reject('Choose public or private.')
@@ -326,6 +411,7 @@ export function createLobbyServer({
         break
       case 'add_bot': {
         if (!isHost) return reject('Only the host can add bots.')
+        if (room.roomType === 'ranked') return reject('Bots cannot join Ranked rooms.')
         const index = message.index
         if (!Number.isInteger(index) || room.slots[index] !== null) return reject('That slot is unavailable.')
         room.slots[index] = { id: randomUUID(), name: `Bot${index + 1}`, ready: true, isBot: true }
@@ -442,6 +528,8 @@ export function createLobbyServer({
   }, 50)
   simulation.unref()
   server.on('close', () => {
+    closing = true
+    for (const timer of rankRetries) clearTimeout(timer)
     clearInterval(heartbeat)
     clearInterval(refreshAccounts)
     clearInterval(simulation)

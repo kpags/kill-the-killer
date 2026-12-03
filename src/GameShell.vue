@@ -7,13 +7,14 @@ import RoomLobby from './RoomLobby.vue'
 import RoomBrowser from './RoomBrowser.vue'
 import ParkGame from './ParkGame.vue'
 import AudioSettings from './AudioSettings.vue'
+import CareerPage from './CareerPage.vue'
 import PerksInventory from './PerksInventory.vue'
 import { createRoomConnection } from './roomConnection.js'
 import { useGameAudio } from './menuAudio.js'
 
 const props = defineProps({ accountId: { type: String, required: true } })
 const emit = defineEmits(['logout', 'check-session'])
-const actions = ['Play', 'Perks & Inventory', 'Settings']
+const actions = ['Play', 'Career', 'Perks & Inventory', 'Settings']
 const roomListRefreshMs = 1500
 const audioStorageKey = 'kill-the-killer-audio-settings'
 const perkStorageKey = 'kill-the-killer-perks'
@@ -39,6 +40,9 @@ const homeSettings = ref(null)
 const homeSettingsButton = ref(null)
 const homePerksOpen = ref(false)
 const homePerksButton = ref(null)
+const careerOpen = ref(false)
+const career = ref(null)
+const careerButton = ref(null)
 const equippedPerks = ref(loadPerks())
 const equippedInventory = ref(loadInventory())
 const audioSettings = ref(loadAudioSettings())
@@ -256,6 +260,12 @@ async function closeHomePerks() {
   homePerksButton.value?.focus()
 }
 
+async function closeCareer() {
+  careerOpen.value = false
+  await nextTick()
+  careerButton.value?.focus()
+}
+
 function preventDrag(event) {
   event.preventDefault()
 }
@@ -267,7 +277,7 @@ onMounted(() => {
   document.addEventListener('fullscreenchange', updateDisplayPrompt)
   document.addEventListener('dragstart', preventDrag)
   connection.restore()
-  window.render_game_to_text = () => JSON.stringify(game.value?.readState() ?? lobby.value?.readState() ?? {
+  window.render_game_to_text = () => JSON.stringify(game.value?.readState() ?? lobby.value?.readState() ?? career.value?.readState() ?? {
     screen: browserOpen.value ? (joinFormOpen.value ? 'join' : 'lobby') : homePerksOpen.value ? 'perks' : homeSettingsOpen.value ? 'settings' : 'home',
     actions,
     perks: equippedPerks.value,
@@ -315,6 +325,7 @@ onUnmounted(() => {
     @back="closeRoomBrowser" @create="openRoom('create')" @join-code="showJoinForm" @join-room="openRoom('join_public', { roomId: $event })" />
   <PerksInventory v-else-if="homePerksOpen" v-model="equippedPerks" v-model:items="equippedInventory"
     class="game-scene" @back="closeHomePerks" />
+  <CareerPage v-else-if="careerOpen" ref="career" class="game-scene" @back="closeCareer" @check-session="emit('check-session')" />
   <main v-else ref="home" class="home game-scene" :class="{ 'home-settings-open': homeSettingsOpen }">
     <section class="home-menu" aria-labelledby="game-title">
       <h1 id="game-title">Kill the Killer</h1>
@@ -323,6 +334,7 @@ onUnmounted(() => {
         @back="closeHomeSettings" @keydown.esc.prevent="closeHomeSettings" />
       <div v-else class="menu-actions">
         <button id="play" class="glass-button" type="button" :disabled="pending || reconnecting" @click="showRoomBrowser">Play</button>
+        <button ref="careerButton" class="glass-button" type="button" :disabled="pending || reconnecting" @click="careerOpen = true">Career</button>
         <button ref="homePerksButton" class="glass-button" type="button" :disabled="pending || reconnecting"
           @click="homePerksOpen = true">Perks &amp; Inventory</button>
         <button ref="homeSettingsButton" class="glass-button" type="button" :disabled="pending || reconnecting"

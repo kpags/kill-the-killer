@@ -34,7 +34,12 @@ defineExpose({
         <ul v-if="rooms?.length" class="directory-list" aria-labelledby="public-rooms-title" tabindex="0">
           <li v-for="room in rooms" :key="room.id" class="directory-row" :class="{ 'directory-row-full': room.playerCount >= capacity }">
             <div class="directory-room">
-              <strong>{{ room.hostName }}</strong>
+              <div class="directory-host">
+                <strong>{{ room.hostName }}</strong>
+                <span class="directory-type" :class="{ 'directory-type-ranked': room.roomType === 'ranked' }">
+                  {{ room.roomType === 'ranked' ? 'Ranked' : 'Chill' }}
+                </span>
+              </div>
               <span>{{ room.playerCount }} / {{ capacity }} players <span aria-hidden="true">·</span> {{ mapName(room.modeId) }}</span>
             </div>
             <button class="glass-button directory-button" type="button" :disabled="pending || room.playerCount >= capacity"
@@ -150,6 +155,24 @@ defineExpose({
   color: #f7e3d6;
   font-size: 0.78rem;
 }
+
+.directory-host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.directory-type {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #dbf3c733;
+  color: #edffd8;
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.directory-type-ranked { background: #b5d9ff38; color: #e1f0ff; }
 
 .directory-notice,
 .directory-empty {

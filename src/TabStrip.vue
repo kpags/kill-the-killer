@@ -5,12 +5,13 @@ const props = defineProps({
   baseId: { type: String, required: true },
   label: { type: String, required: true },
   tabs: { type: Object, required: true },
+  disabledTabs: { type: Array, default: () => [] },
 })
 const selected = defineModel({ type: String, required: true })
 const list = ref(null)
 
 async function navigate(event) {
-  const keys = Object.keys(props.tabs)
+  const keys = Object.keys(props.tabs).filter((key) => !props.disabledTabs.includes(key))
   const current = keys.indexOf(selected.value)
   let index
   switch (event.key) {
@@ -23,15 +24,18 @@ async function navigate(event) {
   event.preventDefault()
   selected.value = keys[index]
   await nextTick()
-  list.value?.children[index]?.focus()
+  list.value?.querySelector('[aria-selected="true"]')?.focus()
 }
 </script>
 
 <template>
   <div ref="list" class="tab-strip" role="tablist" :aria-label="label" @keydown="navigate">
     <button v-for="(name, key) in tabs" :id="`${baseId}-tab-${key}`" :key="key" type="button" role="tab"
-      :aria-selected="selected === key" :aria-controls="`${baseId}-panel-${key}`"
-      :tabindex="selected === key ? 0 : -1" @click="selected = key">{{ name }}</button>
+      :aria-selected="selected === key" :aria-controls="disabledTabs.includes(key) ? undefined : `${baseId}-panel-${key}`"
+      :disabled="disabledTabs.includes(key)" :tabindex="selected === key ? 0 : -1" @click="selected = key">
+      {{ name }}
+      <small v-if="disabledTabs.includes(key)">Coming soon</small>
+    </button>
   </div>
 </template>
 
@@ -63,4 +67,6 @@ async function navigate(event) {
 }
 
 .tab-strip button:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.tab-strip button:disabled { opacity: 0.62; cursor: default; }
+.tab-strip small { display: block; font-size: 0.7rem; font-weight: 500; }
 </style>

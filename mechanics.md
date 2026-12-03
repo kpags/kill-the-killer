@@ -4,6 +4,8 @@
 
 - **Play** opens the lobby. It lists public rooms that are waiting to start and shows each host, game mode, and occupied slots, including bots. The list refreshes while the lobby is open. Full rooms stay visible with their **Join** button disabled.
 - **Create** opens a new public room. The eye beside **Room** lets the host switch between public and private. Private rooms are accessed using the invite code through the lobby's **Join** button.
+- New rooms start in **Chill**, which supports humans and bots and returns players to Home after the winner sequence. The host can choose **Ranked** in the room header. Ranked requires at least two distinct human accounts and disables bots. Confirm switching to Ranked to remove any existing bots. Changing the room type clears all human ready states.
+- The lobby shows each public room's **Ranked** or **Chill** badge beside the host's name. The room type is locked once the match begins.
 
 ## Map distance
 
@@ -78,6 +80,67 @@ A successful nonlethal punch or stun immediately deducts 10 Profile points from 
 - Unpenalized players and spectators see **PlayerName at AreaName** in the upper-left of the play area. Each NPC kill adds a notice that follows the player's current area and expires 10 seconds after that kill. The fourth active notice drops the oldest without clearing the associated player's personal penalty.
 - A penalty follows the player through area changes and reconnects. While waiting to respawn, notices show the previous area. Respawning clears the penalty, sound, outline, and location notices in both modes. This includes Last Man Standing respawns after accidental Tear Gas, vehicle hits, and police busts. In Hitman, the penalty still counts on the scoreboard. Leaving the room removes that player's notices.
 - Killed NPCs respawn and may use the same model or a different one.
+
+## Ranking system
+
+### Elo rank ranges
+
+| Rank | Elo points |
+| --- | ---: |
+| Unpaid Intern | 1–100 |
+| Junior Eliminator | 101–200 |
+| Human Removal Associate | 201–300 |
+| Senior Problem Solver | 301–400 |
+| Termination Manager | 401–500 |
+| Director of Casualties | 501–600 |
+| Chief Elimination Officer | 601–700 |
+| CEO of Death | 701–850 |
+
+Accounts start at 1 Elo and stay within 1–850 Elo. **Career** on Home shows the current rank, Elo, and progress through the rank. **Level** and **Past Missions** are coming soon.
+
+### Match performance
+
+Only Ranked matches use the formulas. They use the player's final human placement and eligible combat performance. Both require at least two humans because placement is divided by `N - 1`.
+
+| Variable | Meaning |
+| --- | --- |
+| `N` | Number of distinct human accounts at match start |
+| `R` | Final placement among humans, with 1 for first place |
+| `K` | Valid kills against human players |
+| `D` | Deaths caused by another human player in Hitman |
+
+In Hitman, Elo placement uses points from valid human kills, then fewer human-caused deaths, then fewer penalties. Last Man Standing uses survival order and ignores temporary respawns for placement. Ties share a placement. Players who leave while active or exceed the reconnect grace period place below finishers, with later departures ahead of earlier ones. A Last Man Standing spectator who leaves retains their survival placement.
+
+#### Hitman
+
+Placement contributes 65% of the score, and kill/death performance contributes 35%. The kill/death denominator is at least 3.
+
+```text
+S_H = 0.65 * (2 * (N - R) / (N - 1) - 1)
+    + 0.35 * ((K - D) / max(3, K + D))
+```
+
+#### Last Man Standing
+
+Placement contributes 75% of the score, and kill performance contributes 25%. Divide kills by half the number of opponents rounded up, then cap that ratio at 1.
+
+```text
+S_L = 0.75 * (2 * (N - R) / (N - 1) - 1)
+    + 0.25 * (2 * min(K / ceil((N - 1) / 2), 1) - 1)
+```
+
+### Final Elo change
+
+Use the score `S` from the match's mode (`S_H` or `S_L`). Round the gain or loss to a whole point, then add the signed change to the player's current Elo.
+
+```text
+ΔElo =  round(25 * S)       if S >= 0
+ΔElo = -round(20 * abs(S))  if S < 0
+
+New Elo = clamp(Current Elo + ΔElo, 1, 850)
+```
+
+Ranked results show the account's saved Elo change after the winner sequence. The progress bar animates through any rank change. After the animation, choose **Exit** or wait 30 seconds to return to Home. Chill matches skip Elo calculation and return to Home after the winner sequence.
 
 ## Perks
 
@@ -285,12 +348,14 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - Combat interrupts seats, dancing, inspecting, and hiding, releases seats, and blocks movement and interaction until the sequence ends. Attacking from hiding reveals the attacker. Hidden opponents cannot be selected. Room bots participate as players, while crowd and walking NPCs are always lethal targets.
 - A killed player immediately stops acting and leaves active targeting. If the match continues, anyone who lost their target to the kill has no target for three seconds. The same delay applies to a Hitman hunter who needs a new target after a defensive stun. The target portrait shows TV static during the search. Last Man Standing assigns the next player in its surviving target cycle. Hitman assigns an eligible living player as soon as one is available after the delay. Receiving a new target resets Profile to 0%. A respawn starts at 33% Profile and 100 stamina.
 - Eliminated Last Man Standing players can choose a spectator area from the dropdown or use Left and Right Arrow to move through areas in map order. They can start spectating after their corpse disappears and any **Killed** overlay finishes fading, and see all models visible in the chosen area without player markers.
-- Last Man Standing stops combat when one player remains. After pending deaths and **Killed** overlays finish fading, every player sees **Winner:** above the winner's name in large white text with a thick black outline. The announcement stays centered for three seconds, then everyone returns to Home.
+- Last Man Standing stops combat when one player remains. After pending deaths and **Killed** overlays finish fading, every player sees **Winner:** above the winner's name in large white text with a thick black outline. The announcement stays centered for three seconds. Chill then returns players to Home, and Ranked opens the Elo results.
 - Hitman counts its five-second respawn delay from the lethal click, including death and fading. Respawn selects a random area and a position within its green playable boundary; it does not use a side-entry animation.
 - Killed crowd NPCs and walkers disappear after their fade. Their replacements join the returning NPCs and reuse the original crowd or walker slots.
 - Combat stamina deductions remain pending.
 
 ## Change log
+
+- 2026-12-03 — Added Ranked and Chill rooms, account Elo, Career rank progress, and private post-match Elo results.
 
 - 2026-12-03 — Added Volume and Controls tabs to Settings and opened City Art Painting with a touch-friendly canvas and shared match gallery.
 

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import test from 'node:test'
 import { createAuthServer } from '../backend/server.js'
-import { hashToken } from '../backend/security.js'
+import { hashToken, newToken } from '../backend/security.js'
 
 const recoveryKeyPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 
@@ -50,10 +50,10 @@ function memoryAccounts() {
   }
 }
 
-async function setup(context) {
+async function setup(context, options = {}) {
   const appOrigin = 'https://game.example.test'
   const accounts = memoryAccounts()
-  const server = createAuthServer({ accounts, appOrigin })
+  const server = createAuthServer({ accounts, appOrigin, ...options })
   server.listen(0, '127.0.0.1')
   context.after(() => new Promise((resolve) => server.close(resolve)))
   await once(server, 'listening')
@@ -64,8 +64,43 @@ async function setup(context) {
     headers: { origin, cookie, 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
-  return { accounts, get, post }
+  return { accounts, get, post, url }
 }
+
+test('Career reads the signed-in account and rank settlement requires a service credential', async (context) => {
+  const { accounts, get, url } = await setup(context, { rankServiceToken: 'test-settlement-token' })
+  const token = newToken()
+  const [first, second] = [randomUUID(), randomUUID()]
+  accounts.sessions.set(hashToken(token), { id: first, elo: 701, expires_at: new Date(Date.now() + 60_000) })
+  const cookie = `ktk_session=${token}`
+  assert.equal((await get('/api/auth/rank')).status, 401)
+  const loaded = await get('/api/auth/rank', cookie)
+  assert.equal(loaded.status, 200)
+  assert.deepEqual(await loaded.json(), { elo: 701 })
+
+  let submitted = null
+  accounts.settleRankedMatch = async (match) => {
+    submitted = match
+    return [{ accountId: first, before: 701, after: 700 }, { accountId: second, before: 3, after: 5 }]
+  }
+  const match = {
+    matchId: randomUUID(), modeId: 'Hitman',
+    players: [first, second].map((accountId, index) => ({
+      accountId, placement: index + 1, score: 0, kills: 0, deaths: 0, penalties: 0, forfeited: false,
+    })),
+  }
+  function settle(payload, headers = {}) {
+    return fetch(url + '/internal/rank-results', {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(payload),
+    })
+  }
+  assert.equal((await settle(match, { cookie })).status, 403)
+  assert.equal(submitted, null)
+  const service = { authorization: 'Bearer test-settlement-token' }
+  assert.equal((await settle({ ...match, players: [match.players[0], match.players[0]] }, service)).status, 400)
+  assert.equal((await settle(match, service)).status, 200)
+  assert.deepEqual(submitted, match)
+})
 
 test('account signup and login validate inputs and keep session credentials out of JSON', async (context) => {
   const { accounts, get, post } = await setup(context)

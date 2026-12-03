@@ -21,6 +21,7 @@ try {
 const server = createAuthServer({
   accounts: createAccounts(pool),
   appOrigin: origin.origin,
+  rankServiceToken: process.env.RANK_SERVICE_TOKEN,
 })
 server.listen(Number(process.env.BACKEND_PORT || 3000), '0.0.0.0',
   () => console.log(`Backend service listening on port ${server.address().port}`))

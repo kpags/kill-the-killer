@@ -28,6 +28,7 @@ services:
       PORT: ${PORT:-8787}
       AUTH_API_ORIGIN: ${AUTH_API_ORIGIN:-http://backend:${BACKEND_PORT:-3000}}
       ROOM_ALLOWED_ORIGINS: ${ROOM_ALLOWED_ORIGINS:-}
+      RANK_SERVICE_TOKEN: ${RANK_SERVICE_TOKEN:-}
     depends_on:
       backend:
         condition: service_healthy
@@ -47,6 +48,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
       APP_ORIGIN: ${APP_ORIGIN:-http://localhost:8080}
       APP_ENV: ${APP_ENV:-development}
+      RANK_SERVICE_TOKEN: ${RANK_SERVICE_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy

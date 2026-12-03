@@ -119,7 +119,7 @@ test('the public room list reflects mode, occupancy and visibility without expos
   assert.equal(created.room.isPublic, true)
   const [entry] = (await viewer.command('list_rooms')).rooms
   assert.ok(entry.id)
-  assert.deepEqual(entry, { id: entry.id, hostName: 'Host', playerCount: 1, modeId: 'last_man_standing' })
+  assert.deepEqual(entry, { id: entry.id, hostName: 'Host', playerCount: 1, modeId: 'last_man_standing', roomType: 'chill' })
   const joined = await guest.command('join_public', { roomId: entry.id })
   assert.equal(joined.room.code, created.room.code)
   assert.match((await guest.command('set_visibility', { isPublic: false })).error, /Only the host/)
@@ -144,6 +144,77 @@ test('the public room list reflects mode, occupancy and visibility without expos
   assert.equal((await host.command('start')).error, undefined)
   assert.deepEqual((await viewer.command('list_rooms')).rooms, [])
   assert.match((await viewer.command('join_public', { roomId: entry.id })).error, /no longer available/)
+})
+
+test('Ranked is host-selected and human-only, including bot removal and public listings', async (context) => {
+  const connect = await setup(context)
+  const host = await connect('Host')
+  const guest = await connect('Guest')
+  const otherHostTab = await connect('Host')
+  const created = await host.command('create')
+  const joined = await guest.command('join', { code: created.room.code })
+  assert.equal(created.room.roomType, 'chill')
+  await ready(host, created.playerId)
+  await ready(guest, joined.playerId)
+  assert.match((await guest.command('set_room_type', { roomType: 'ranked' })).error, /Only the host/)
+  await host.command('add_bot', { index: 2 })
+  assert.match((await host.command('set_room_type', { roomType: 'ranked' })).error, /Confirm removal/)
+  assert.equal((await guest.command('list_rooms')).rooms[0].playerCount, 3)
+  assert.equal((await host.command('set_room_type', { roomType: 'ranked', removeBots: true })).error, undefined)
+  const { room } = await guest.waitFor(({ room }) => room?.roomType === 'ranked')
+  assert.equal(room.slots[2], null)
+  assert.deepEqual(room.slots.filter(Boolean).map(({ ready }) => ready), [false, false])
+  assert.equal((await guest.command('list_rooms')).rooms[0].roomType, 'ranked')
+  assert.match((await otherHostTab.command('join', { code: created.room.code })).error, /already in this Ranked room/)
+  assert.match((await host.command('add_bot', { index: 2 })).error, /Bots cannot join/)
+  assert.equal((await host.command('set_room_type', { roomType: 'chill' })).error, undefined)
+  assert.equal((await host.command('add_bot', { index: 2 })).error, undefined)
+})
+
+test('Ranked sends private saved results, restores them on reconnect, and closes after the results deadline', {
+  timeout: 8500,
+}, async (context) => {
+  const attempts = []
+  const logs = []
+  const connect = await setup(context, {
+    rankReturnMs: 500,
+    logger: { error: (...details) => logs.push(details) },
+    async settleRankedMatch(match) {
+      attempts.push(match)
+      if (attempts.length === 1) throw new Error('Temporary failure')
+      return match.players.map(({ accountId }) => ({ accountId, before: 690, after: accountId === 'Host' ? 710 : 683 }))
+    },
+    createGame(players, random, modeId, startedAt) {
+      const game = createParkSession(players, random, modeId, startedAt)
+      game.matchEndsAt = startedAt + 100
+      return game
+    },
+  })
+  const host = await connect('Host')
+  const created = await host.command('create')
+  await host.command('set_room_type', { roomType: 'ranked' })
+  await host.command('select_mode', { modeId: 'Hitman' })
+  assert.match((await host.command('start')).error, /Invite another human/)
+  const guest = await connect('Guest')
+  const joined = await guest.command('join', { code: created.room.code })
+  await ready(host, created.playerId)
+  await ready(guest, joined.playerId)
+  assert.equal((await host.command('start')).error, undefined)
+  const winner = await host.waitFor(({ state }) => state?.result)
+  assert.equal(winner.state.rankResult, undefined)
+  const end = await host.waitFor(({ state }) => state?.rankResult?.after === 710, 4000)
+  assert.equal(end.state.rankResult.before, 690)
+  assert.equal(attempts.length, 2)
+  assert.equal(attempts[0].matchId, attempts[1].matchId)
+  assert.equal(logs.length, 1)
+  const guestEnd = await guest.waitFor(({ state }) => state?.rankResult?.after === 683, 4000)
+  assert.equal(guestEnd.state.rankResult.endsAt, end.state.rankResult.endsAt)
+  const reconnected = await guest.reconnect()
+  assert.equal((await reconnected.command('resume', { token: joined.token })).error, undefined)
+  const resumed = await reconnected.waitFor(({ state }) => state?.rankResult)
+  assert.deepEqual(resumed.state.rankResult, guestEnd.state.rankResult)
+  assert.equal((await host.command('leave')).error, undefined)
+  await reconnected.waitFor(({ type }) => type === 'room_closed', 3000)
 })
 
 test('one server runs City and Park rooms independently and resumes City on reconnect', async (context) => {

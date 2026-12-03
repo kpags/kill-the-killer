@@ -20,6 +20,7 @@ import { batItem, inventory, inventoryCategory, itemCooldownMs, itemSkillCooldow
 import { tearGasAccidentalRespawnMs } from '../shared/smoke.js'
 import { reportCityKill } from './cityPolice.js'
 import { isModalActivity } from '../shared/parkActivity.js'
+import { recordRankedDeath, recordRankedDeparture } from './parkRanking.js'
 
 const stopped = { x: 0, y: 0, sprint: false, until: 0 }
 const pick = (values, random) => values[Math.floor(random() * values.length)] ?? null
@@ -41,6 +42,7 @@ function addCombatFeed(game, kind, { name, color }, now, target) {
 export function removeParkPlayer(game, playerId, now) {
   const player = game.players.get(playerId)
   if (!player) return
+  recordRankedDeparture(game, player)
   game.players.delete(playerId)
   if (!player.isBot) addCombatFeed(game, 'player-left', player, now)
   resolveParkDeparture(game, now)
@@ -184,7 +186,8 @@ function activateMeleeKillSkill(actor, itemId, now) {
   else actor.batRevealUntil = now + batRevealMs
 }
 
-function killModel(game, victim, { actor, isTarget, killerName, killerColor, covert, itemId, gas = false, teleport = false, busted = false,
+function killModel(game, victim, { actor, attackerId = actor?.id, isTarget, killerName, killerColor, covert, itemId,
+  gas = false, teleport = false, busted = false,
   vehicleDirection }, now) {
   const isNpc = game.npcs.has(victim.id)
   const hitman = game.modeId === 'Hitman'
@@ -194,6 +197,7 @@ function killModel(game, victim, { actor, isTarget, killerName, killerColor, cov
   const respawnAt = hitman || vehicleDeath || busted
     ? now + respawnDelayMs
     : temporaryGasDeath ? now + tearGasAccidentalRespawnMs : null
+  let awardedPoints = 0
   if (!isNpc && hitman && !vehicleDeath) victim.deaths++
   victim.poison = null
   victim.spearImpact = null
@@ -240,11 +244,13 @@ function killModel(game, victim, { actor, isTarget, killerName, killerColor, cov
     if (game.modeId === 'last_man_standing') addCombatFeedback(actor, 'target-killed', 'Target\nKilled', now)
     else if (game.modeId === 'Hitman') {
       const award = profileKillAward(actor.profile)
+      awardedPoints = award.points
       actor.kills++
       actor.score += award.points
       addCombatFeedback(actor, 'rating', award.rating, now, { points: award.points })
     }
   }
+  recordRankedDeath(game, victim, attackerId, Boolean(actor && isTarget), awardedPoints, respawnAt, now)
   queueNpcPanic(game, victim, victim.combat.endsAt)
   reportCityKill(game, actor, victim.area, now)
   if (!gas) resolveLastManStanding(game, now)
@@ -394,7 +400,7 @@ function advanceProjectiles(game, now) {
         addPerkFeedback(game, victim, attackerId, 'antidote', 'Antidote Applied', endsAt)
         continue
       }
-      killModel(game, victim, { actor, isTarget, killerName, killerColor, covert }, endsAt)
+      killModel(game, victim, { actor, attackerId, isTarget, killerName, killerColor, covert }, endsAt)
       if (isTarget && !victim.isBot) queueParkSound(game, victim.area, 'blowgun-death', victim.id)
     } else {
       victim.poison = null
@@ -628,7 +634,7 @@ function advanceTearGas(game, now) {
     const attacks = casualties.map(({ victim, cloud }) => {
       const actor = game.players.get(cloud.ownerId)
       const isTarget = Boolean(actor && game.targets.get(actor.id) === victim.id)
-      return { victim, actor, isTarget, gas: true,
+      return { victim, actor, attackerId: cloud.ownerId, isTarget, gas: true,
         killerName: cloud.ownerName, killerColor: cloud.ownerColor }
     })
     for (const { victim, ...attack } of attacks) {

@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { timingSafeEqual } from 'node:crypto'
 import { formatSessionCookie, hashPassword, hashToken, newAccountKey, newToken, normalizeAccountKey,
   normalizeEmail, readSessionCookie, sessionSeconds, validPassword, validUsername, verifyPassword } from './security.js'
 
@@ -7,6 +8,19 @@ const invalidReset = 'The email or recovery key is incorrect.'
 const bodyLimit = 16 * 1024
 const rateWindowMs = 15 * 60 * 1000
 const limits = { register: 8, login: 30, 'reset-password': 20 }
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
+
+function validRankedMatch({ matchId, modeId, players }) {
+  if (typeof matchId !== 'string' || !uuid.test(matchId)
+    || !['Hitman', 'last_man_standing'].includes(modeId)
+    || !Array.isArray(players) || players.length < 2 || players.length > 6) return false
+  return players.every((player) => player && typeof player.accountId === 'string' && uuid.test(player.accountId)
+    && Number.isInteger(player.placement) && player.placement >= 1 && player.placement <= players.length
+    && typeof player.forfeited === 'boolean'
+    && [player.score, player.kills, player.deaths, player.penalties]
+      .every((value) => Number.isInteger(value) && value >= 0 && value <= 2_147_483_647))
+    && new Set(players.map(({ accountId }) => accountId)).size === players.length
+}
 
 class RequestError extends Error {
   constructor(status, message) {
@@ -49,9 +63,10 @@ function validateNewPassword(password, confirmPassword) {
   if (password !== confirmPassword) throw new RequestError(400, 'The passwords do not match.')
 }
 
-export function createAuthServer({ accounts, appOrigin, logger = console }) {
+export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger = console }) {
   const attempts = new Map()
   const secureCookie = new URL(appOrigin).protocol === 'https:'
+  const rankAuthorization = rankServiceToken && Buffer.from(hashToken(`Bearer ${rankServiceToken}`))
   let activeHashes = 0
 
   function canAttempt(key, limit) {
@@ -113,6 +128,15 @@ export function createAuthServer({ accounts, appOrigin, logger = console }) {
 
   async function handle(request, response) {
     const path = request.url?.split('?')[0]
+    if (request.method === 'POST' && path === '/internal/rank-results') {
+      const authorization = Buffer.from(hashToken(request.headers.authorization ?? ''))
+      if (!rankAuthorization || !timingSafeEqual(authorization, rankAuthorization)) {
+        throw new RequestError(403, 'Rank settlement requires service authorization.')
+      }
+      const match = await readBody(request)
+      if (!validRankedMatch(match)) throw new RequestError(400, 'Invalid ranked match results.')
+      return send(response, 200, { players: await accounts.settleRankedMatch(match) })
+    }
     const token = readSessionCookie(request.headers.cookie)
     if (request.method === 'GET' && path === '/api/health') {
       try {
@@ -126,6 +150,11 @@ export function createAuthServer({ accounts, appOrigin, logger = console }) {
       const session = token && await accounts.findSession(hashToken(token))
       if (!session) throw new RequestError(401, 'Log in to continue.')
       return send(response, 200, { user: { id: session.id, username: session.username }, expiresAt: session.expires_at })
+    }
+    if (request.method === 'GET' && path === '/api/auth/rank') {
+      const session = token && await accounts.findSession(hashToken(token))
+      if (!session) throw new RequestError(401, 'Log in to continue.')
+      return send(response, 200, { elo: session.elo })
     }
     const action = path?.startsWith('/api/auth/') && path.slice('/api/auth/'.length)
     if (request.method !== 'POST' || !(action === 'logout' || Object.hasOwn(limits, action))) {

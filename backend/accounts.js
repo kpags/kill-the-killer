@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { clampElo, eloChange } from '../shared/ranking.js'
 
 async function transaction(pool, work) {
   const client = await pool.connect()
@@ -20,7 +21,7 @@ export async function migrateAccounts(pool) {
   await transaction(pool, async (client) => {
     await client.query('SELECT pg_advisory_xact_lock(157520241)')
     await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (version text PRIMARY KEY)')
-    for (const version of ['001_accounts', '002_username_symbols', '003_account_recovery_keys']) {
+    for (const version of ['001_accounts', '002_username_symbols', '003_account_recovery_keys', '004_account_ranks']) {
       const applied = await client.query('SELECT version FROM schema_migrations WHERE version = $1', [version])
       if (applied.rowCount) continue
       const migration = new URL('./migrations/' + version + '.sql', import.meta.url)
@@ -65,7 +66,7 @@ export function createAccounts(pool) {
     },
     async findSession(tokenHash) {
       const result = await pool.query(`
-        SELECT users.id, users.username, auth_sessions.expires_at
+        SELECT users.id, users.username, users.elo, auth_sessions.expires_at
         FROM auth_sessions JOIN users ON users.id = auth_sessions.user_id
         WHERE auth_sessions.token_hash = $1 AND auth_sessions.expires_at > now()
       `, [tokenHash])
@@ -73,6 +74,35 @@ export function createAccounts(pool) {
     },
     async deleteSession(tokenHash) {
       await pool.query('DELETE FROM auth_sessions WHERE token_hash = $1', [tokenHash])
+    },
+    async settleRankedMatch({ matchId, modeId, players }) {
+      return transaction(pool, async (client) => {
+        const claimed = await client.query(`
+          INSERT INTO ranked_matches (id, mode_id) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING
+        `, [matchId, modeId])
+        if (claimed.rowCount) {
+          const byAccount = new Map(players.map((player) => [player.accountId, player]))
+          const { rows } = await client.query(`
+            SELECT id, elo FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE
+          `, [[...byAccount.keys()]])
+          if (rows.length !== players.length) throw new Error('A ranked match account is unavailable.')
+          for (const { id, elo } of rows) {
+            const player = byAccount.get(id)
+            const after = clampElo(elo + eloChange(modeId, players.length, player))
+            if (after !== elo) await client.query('UPDATE users SET elo = $2 WHERE id = $1', [id, after])
+            await client.query(`
+              INSERT INTO ranked_match_players
+              (match_id, account_id, placement, score, kills, deaths, penalties, forfeited, elo_before, elo_after)
+              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            `, [matchId, id, player.placement, player.score, player.kills, player.deaths, player.penalties, player.forfeited, elo, after])
+          }
+        }
+        const { rows } = await client.query(`
+          SELECT account_id AS "accountId", elo_before AS before, elo_after AS after
+          FROM ranked_match_players WHERE match_id = $1 ORDER BY account_id
+        `, [matchId])
+        return rows
+      })
     },
     async completeReset(email, accountKeyHash, passwordHash, replacementKeyHash) {
       return transaction(pool, async (client) => {

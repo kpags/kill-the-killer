@@ -1,3 +1,5 @@
+import { clampElo } from '../shared/ranking.js'
+
 export function createAccountVerifier(apiOrigin) {
   const sessionUrl = new URL('/api/auth/session', apiOrigin)
   return async function verifyAccount(cookie) {
@@ -12,5 +14,29 @@ export function createAccountVerifier(apiOrigin) {
     const expires = Date.parse(expiresAt)
     if (!user?.id || !user.username || !Number.isFinite(expires) || expires <= Date.now()) return null
     return { id: user.id, username: user.username, expiresAt: expires }
+  }
+}
+
+export function createRankSettlement(apiOrigin, token) {
+  if (!token) return undefined
+  const url = new URL('/internal/rank-results', apiOrigin)
+  return async function settleRankedMatch(match) {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify(match),
+      signal: AbortSignal.timeout(4000),
+    })
+    if (!response.ok) {
+      throw Object.assign(new Error('Rank settlement failed.'), { status: response.status })
+    }
+    const { players } = await response.json()
+    const validElo = (value) => Number.isInteger(value) && clampElo(value) === value
+    if (!Array.isArray(players) || players.length !== match.players.length
+      || !match.players.every(({ accountId }) => players.some((player) => player?.accountId === accountId
+        && validElo(player.before) && validElo(player.after)))) {
+      throw new Error('Rank settlement returned an invalid result.')
+    }
+    return players
   }
 }

@@ -8,6 +8,7 @@ WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY package.json ./
 COPY backend ./backend
+COPY shared/ranking.js ./shared/ranking.js
 USER node
 CMD ["node", "backend/index.js"]
 

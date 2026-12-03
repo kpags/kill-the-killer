@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, reactive, ref } from 'vue'
-import { capacity, compareMaps, mapName, normalizePlayerName, roomStartError } from '../shared/lobbyRules.js'
+import { capacity, compareMaps, mapName, normalizePlayerName, roomStartError, roomTypes } from '../shared/lobbyRules.js'
 import gameModes from '../data/game_modes.json'
 
 const props = defineProps({
@@ -29,13 +29,14 @@ const codeField = ref(null)
 const copyStatus = ref('')
 const roomError = ref('')
 const visibilityPending = ref(false)
+const roomTypePending = ref(false)
 const invalidPlayer = ref(null)
 const drafts = reactive(new Map())
 const isHost = computed(() => props.room.hostId === props.playerId)
 const selectedMode = computed(() => modes.find(({ id }) => id === props.room.selectedModeId))
 const selectedMap = computed(() => maps.find(({ id }) => id === props.room.selectedMapId))
 const playerCount = computed(() => props.room.slots.filter(Boolean).length)
-const startError = computed(() => roomStartError(props.room.slots))
+const startError = computed(() => roomStartError(props.room.slots, props.room.roomType))
 
 function canEdit(player) {
   return isHost.value && player.isBot
@@ -131,6 +132,20 @@ function selectMap(event) {
   run(() => props.command('select_map', { mapId }))
 }
 
+async function selectRoomType(event) {
+  const field = event.currentTarget
+  const roomType = field.value
+  field.value = props.room.roomType
+  const removeBots = roomType === 'ranked' && props.room.slots.some((player) => player?.isBot)
+  if (removeBots && !window.confirm('Remove all bots and switch to Ranked?')) return
+  roomTypePending.value = true
+  try {
+    await run(() => props.command('set_room_type', { roomType, removeBots }))
+  } finally {
+    roomTypePending.value = false
+  }
+}
+
 async function toggleVisibility() {
   if (!isHost.value || props.reconnecting || visibilityPending.value) return
   visibilityPending.value = true
@@ -151,6 +166,7 @@ function readState() {
     screen: 'room',
     inviteCode: props.room.code,
     isPublic: props.room.isPublic,
+    roomType: props.room.roomType,
     selectedMode: props.room.selectedModeId,
     selectedMap: props.room.selectedMapId,
     playerCount: playerCount.value,
@@ -180,6 +196,13 @@ defineExpose({ focusHeading, readState })
             <path v-if="!room.isPublic" class="visibility-slash" d="M3 3l18 18" />
           </svg>
         </button>
+        <div class="room-type">
+          <label for="room-type">Room type</label>
+          <select id="room-type" class="room-field" :value="room.roomType"
+            :disabled="!isHost || reconnecting || roomTypePending" @change="selectRoomType">
+            <option v-for="(label, value) in roomTypes" :key="value" :value="value">{{ label }}</option>
+          </select>
+        </div>
       </header>
       <p v-if="reconnecting || roomError" class="connection-status" role="status">
         {{ reconnecting ? 'Reconnecting to your room…' : roomError }}
@@ -272,7 +295,8 @@ defineExpose({ focusHeading, readState })
                 <span v-else-if="player" class="ready-badge slot-action" :class="{ 'ready-badge-muted': !player.ready || !player.connected }">
                   {{ !player.connected ? 'Offline' : player.ready ? 'Ready' : 'Not ready' }}
                 </span>
-                <button v-else-if="isHost" class="glass-button room-button slot-action" type="button" :disabled="reconnecting" @click="addBot(index, $event)">
+                <button v-else-if="isHost && room.roomType === 'chill'" class="glass-button room-button slot-action" type="button"
+                  :disabled="reconnecting || roomTypePending" @click="addBot(index, $event)">
                   Add Bot
                 </button>
                 <p v-if="player && invalidPlayer === player.id" class="name-error" role="status">Use 1–10 letters, digits, or internal spaces.</p>
@@ -310,6 +334,17 @@ defineExpose({ focusHeading, readState })
   gap: 5px;
   margin: 0 0 18px;
 }
+
+.room-type {
+  display: grid;
+  margin-inline-start: auto;
+  gap: 4px;
+  min-width: 7.5rem;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+.room-type select { min-height: 40px; }
 
 .room-title {
   margin: 0;

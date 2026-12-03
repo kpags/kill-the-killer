@@ -18,6 +18,7 @@ import ArtPainting from './ArtPainting.vue'
 import BasketballGame from './BasketballGame.vue'
 import ControlGuide from './ControlGuide.vue'
 import FiringRangeGame from './FiringRangeGame.vue'
+import RankMatchResult from './RankMatchResult.vue'
 import { isBasketballSpot } from '../shared/basketball.js'
 import { isFiringRangeSpot } from '../shared/firingRange.js'
 import { isArtSpot } from '../shared/parkActivity.js'
@@ -932,6 +933,7 @@ function readState() {
     spectating: props.state?.spectating,
     respawnMs: props.state?.respawnMs,
     result: props.state?.result,
+    rankResult: props.state?.rankResult,
     hoveredActorId,
     meleeTargetId: meleeTargetId.value,
     modelScale: area.value && modelScaleAt(area.value, props.state?.actors.find(({ id }) => id === props.playerId)?.y ?? 0),
@@ -1311,8 +1313,10 @@ defineExpose({ readState })
         {{ killerCredit }}<span aria-hidden="true">{{ killerCredit }}</span>
       </p>
     </div>
-    <div v-if="state?.result" class="park-winner" role="status">
-      <div class="park-victory">
+    <div v-if="state?.result" class="park-winner">
+      <RankMatchResult v-if="state.rankResult" :result="state.rankResult" :server-time="state.serverTime"
+        :reconnecting="reconnecting" :exiting="exiting" :error="pauseError" @exit="exitGame" />
+      <div v-else class="park-victory" role="status">
         <p class="park-victory-title">{{ singleWinner ? 'Winner:' : winners.length ? 'Winners:' : 'Draw' }}</p>
         <p v-if="singleWinner" class="park-victory-name">{{ singleWinner.name }}</p>
         <ul v-else-if="winners.length" class="park-victory-names">
