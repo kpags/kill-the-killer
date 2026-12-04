@@ -12,13 +12,14 @@ import PerksInventory from './PerksInventory.vue'
 import { createRoomConnection } from './roomConnection.js'
 import { useGameAudio } from './menuAudio.js'
 
-const props = defineProps({ accountId: { type: String, required: true } })
+const props = defineProps({ accountId: { type: String, required: true }, isGuest: Boolean })
 const emit = defineEmits(['logout', 'check-session'])
-const actions = ['Play', 'Career', 'Perks & Inventory', 'Settings']
+const actions = ['Play', ...(props.isGuest ? [] : ['Career']), 'Perks & Inventory', 'Settings']
 const roomListRefreshMs = 1500
 const audioStorageKey = 'kill-the-killer-audio-settings'
 const perkStorageKey = 'kill-the-killer-perks'
 const inventoryStorageKey = 'kill-the-killer-inventory'
+const guestLoadoutKey = 'kill-the-killer-guest-loadout'
 const defaultAudioLevel = 20
 const lobby = ref(null)
 const game = ref(null)
@@ -43,8 +44,8 @@ const homePerksButton = ref(null)
 const careerOpen = ref(false)
 const career = ref(null)
 const careerButton = ref(null)
-const equippedPerks = ref(loadPerks())
-const equippedInventory = ref(loadInventory())
+const equippedPerks = ref(normalizePerkSlots(loadLoadout(perkStorageKey, 'perks')))
+const equippedInventory = ref(normalizeInventorySlots(loadLoadout(inventoryStorageKey, 'inventory')))
 const audioSettings = ref(loadAudioSettings())
 const mobileQuery = window.matchMedia('(hover: none) and (any-pointer: coarse)')
 const portraitQuery = window.matchMedia('(orientation: portrait)')
@@ -100,23 +101,28 @@ function loadAudioSettings() {
   }
 }
 
-function loadPerks() {
-  try { return normalizePerkSlots(JSON.parse(window.localStorage.getItem(perkStorageKey))) }
-  catch { return normalizePerkSlots() }
+function loadLoadout(storageKey, field) {
+  try {
+    if (!props.isGuest) return JSON.parse(window.localStorage.getItem(storageKey))
+    const saved = JSON.parse(window.sessionStorage.getItem(guestLoadoutKey))
+    if (saved?.id === props.accountId) return saved[field]
+  } catch {}
 }
 
-function loadInventory() {
-  try { return normalizeInventorySlots(JSON.parse(window.localStorage.getItem(inventoryStorageKey))) }
-  catch { return normalizeInventorySlots() }
+function saveLoadout(storageKey, value) {
+  try {
+    if (props.isGuest) {
+      window.sessionStorage.setItem(guestLoadoutKey, JSON.stringify({
+        id: props.accountId, perks: equippedPerks.value, inventory: equippedInventory.value,
+      }))
+    } else {
+      window.localStorage.setItem(storageKey, JSON.stringify(value))
+    }
+  } catch {}
 }
 
-watch(equippedPerks, (perks) => {
-  try { window.localStorage.setItem(perkStorageKey, JSON.stringify(perks)) } catch {}
-}, { flush: 'sync' })
-
-watch(equippedInventory, (items) => {
-  try { window.localStorage.setItem(inventoryStorageKey, JSON.stringify(items)) } catch {}
-}, { flush: 'sync' })
+watch(equippedPerks, (perks) => saveLoadout(perkStorageKey, perks), { flush: 'sync' })
+watch(equippedInventory, (items) => saveLoadout(inventoryStorageKey, items), { flush: 'sync' })
 
 watch(audioSettings, (levels) => {
   try {
@@ -329,7 +335,7 @@ onUnmounted(() => {
     @back="closeRoomBrowser" @create="openRoom('create')" @join-code="showJoinForm" @join-room="openRoom('join_public', { roomId: $event })" />
   <PerksInventory v-else-if="homePerksOpen" v-model="equippedPerks" v-model:items="equippedInventory"
     class="game-scene" @back="closeHomePerks" />
-  <CareerPage v-else-if="careerOpen" ref="career" class="game-scene" @back="closeCareer" @check-session="emit('check-session')" />
+  <CareerPage v-else-if="careerOpen && !isGuest" ref="career" class="game-scene" @back="closeCareer" @check-session="emit('check-session')" />
   <main v-else ref="home" class="home game-scene" :class="{ 'home-settings-open': homeSettingsOpen }">
     <section class="home-menu" aria-labelledby="game-title">
       <h1 id="game-title">Kill the Killer</h1>
@@ -338,12 +344,13 @@ onUnmounted(() => {
         @back="closeHomeSettings" @keydown.esc.prevent="closeHomeSettings" />
       <div v-else class="menu-actions">
         <button id="play" class="glass-button" type="button" :disabled="pending || reconnecting" @click="showRoomBrowser">Play</button>
-        <button ref="careerButton" class="glass-button" type="button" :disabled="pending || reconnecting" @click="careerOpen = true">Career</button>
+        <button v-if="!isGuest" ref="careerButton" class="glass-button" type="button" :disabled="pending || reconnecting"
+          @click="careerOpen = true">Career</button>
         <button ref="homePerksButton" class="glass-button" type="button" :disabled="pending || reconnecting"
           @click="homePerksOpen = true">Perks &amp; Inventory</button>
         <button ref="homeSettingsButton" class="glass-button" type="button" :disabled="pending || reconnecting"
           @click="openHomeSettings">Settings</button>
-        <button class="glass-button" type="button" @click="emit('logout')">Log out</button>
+        <button class="glass-button" type="button" @click="emit('logout')">{{ isGuest ? 'Back to login' : 'Log out' }}</button>
       </div>
       <p class="menu-notice" role="status" aria-live="polite" aria-atomic="true">
         <span v-if="homeError || reconnecting">{{ homeError || 'Reconnecting to your room…' }}</span>

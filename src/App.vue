@@ -11,10 +11,12 @@ const user = ref(null)
 const checking = ref(true)
 const sessionUnavailable = ref(false)
 const issuedKey = ref(null)
+const slideToLogin = ref(false)
 let sessionRequest
 let sessionExpiry
 let revision = 0
 let disposed = false
+let logoutPending = false
 
 function setSession(session) {
   revision++
@@ -61,13 +63,23 @@ function showKey(accountKey) {
 }
 
 async function logout() {
+  if (logoutPending) return
+  logoutPending = true
   try {
     await accountRequest('logout', {})
+    slideToLogin.value = Boolean(user.value)
+      && window.matchMedia('(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)').matches
     setSession(null)
     toast.dismiss('account-logout')
   } catch {
     toast.error('Could not log out. Try again.', { id: 'account-logout' })
+  } finally {
+    logoutPending = false
   }
+}
+
+function deactivateOutgoingPage(page) {
+  if (slideToLogin.value) page.inert = true
 }
 
 function checkWhenVisible() {
@@ -92,8 +104,15 @@ onUnmounted(() => {
   <Toaster position="top-right" theme="dark" rich-colors close-button />
   <AccountKeyPage v-if="issuedKey" :account-key="issuedKey.value" :continue-to-game="issuedKey.continueToGame"
     @continue="issuedKey = null" />
-  <AuthPage v-else-if="!checking && !user && !sessionUnavailable" @login="login" @show-key="showKey" />
-  <GameShell v-else-if="user" :key="user.id" :account-id="user.id" @logout="logout" @check-session="checkSession" />
+  <div v-else-if="user || (!checking && !sessionUnavailable)" class="account-flow" :class="{ 'account-flow-sliding': slideToLogin }">
+    <Transition name="logout-slide" :css="slideToLogin" :duration="300" @before-leave="deactivateOutgoingPage"
+      @after-enter="slideToLogin = false" @enter-cancelled="slideToLogin = false">
+      <div v-if="user" :key="user.id">
+        <GameShell :account-id="user.id" :is-guest="user.isGuest" @logout="logout" @check-session="checkSession" />
+      </div>
+      <AuthPage v-else key="login" @login="login" @show-key="showKey" />
+    </Transition>
+  </div>
   <main v-else class="account-screen">
     <section class="account-card">
       <h1>Kill the Killer</h1>
@@ -104,6 +123,18 @@ onUnmounted(() => {
 </template>
 
 <style>
+.account-flow { position: relative; }
+.account-flow-sliding { overflow: clip; isolation: isolate; }
+
+.logout-slide-enter-active {
+  position: relative;
+  z-index: 1;
+  transition: transform 300ms ease-out;
+}
+
+.logout-slide-enter-from { transform: translateX(-100%); }
+.logout-slide-leave-active { position: absolute; inset: 0; }
+
 .account-screen {
   display: grid;
   place-items: center;

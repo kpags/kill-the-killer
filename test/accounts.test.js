@@ -4,6 +4,7 @@ import { once } from 'node:events'
 import test from 'node:test'
 import { createAuthServer } from '../backend/server.js'
 import { hashToken, newToken } from '../backend/security.js'
+import { createAccountVerifier } from '../server/accountSession.js'
 
 const recoveryKeyPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 
@@ -66,6 +67,60 @@ async function setup(context, options = {}) {
   })
   return { accounts, get, post, url }
 }
+
+test('guest sign-in uses a temporary session and blocks Career without creating account records', async (context) => {
+  const { accounts, get, post, url } = await setup(context)
+  const anonymous = await get('/api/auth/session')
+  assert.equal(anonymous.status, 401)
+  assert.equal((await post('guest', {}, { origin: 'https://other.example.test' })).status, 403)
+
+  const entry = await post('guest', { username: 'Forged', rankId: 'ceo_of_death' })
+  assert.equal(entry.status, 201)
+  const session = await entry.json()
+  assert.deepEqual(Object.keys(session.user).sort(), ['id', 'isGuest', 'username'])
+  assert.match(session.user.username, /^Guest-[A-F0-9]{8}$/)
+  assert.equal(session.user.isGuest, true)
+  const setCookie = entry.headers.get('set-cookie')
+  assert.match(setCookie, /Path=\/; HttpOnly; SameSite=Lax; Secure$/)
+  assert.doesNotMatch(setCookie, /Max-Age|Expires/i)
+  const cookie = setCookie.split(';')[0]
+  assert.equal(accounts.users.size, 0)
+  assert.equal(accounts.sessions.size, 0)
+
+  const repeated = await post('guest', {}, { cookie })
+  assert.equal(repeated.status, 200)
+  assert.deepEqual(await repeated.json(), session)
+  const refresh = await get('/api/auth/session', cookie)
+  assert.equal(refresh.status, 200)
+  assert.deepEqual(await refresh.json(), session)
+  const verifyAccount = createAccountVerifier(url)
+  assert.deepEqual(await verifyAccount(cookie), { ...session.user, expiresAt: Date.parse(session.expiresAt) })
+  assert.equal((await get('/api/auth/rank', cookie)).status, 403)
+  const logout = await post('logout', {}, { cookie })
+  assert.equal(logout.status, 204)
+  assert.match(logout.headers.get('set-cookie'), /Max-Age=0/)
+  assert.equal((await get('/api/auth/session', cookie)).status, 401)
+  assert.equal(await verifyAccount(cookie), null)
+})
+
+test('guest passes expire after 24 hours without renewal', async (context) => {
+  const { get, post } = await setup(context)
+  const start = Date.parse('2026-12-04T00:00:00Z')
+  context.mock.timers.enable({ apis: ['Date'], now: start })
+  const response = await post('guest', {})
+  assert.equal(response.status, 201)
+  const { expiresAt, user } = await response.json()
+  const cookie = response.headers.get('set-cookie').split(';')[0]
+  const lifetime = Date.parse(expiresAt) - start
+  assert.equal(lifetime, 24 * 60 * 60 * 1000)
+  context.mock.timers.tick(lifetime - 1)
+  assert.equal((await get('/api/auth/session', cookie)).status, 200)
+  context.mock.timers.tick(1)
+  assert.equal((await get('/api/auth/session', cookie)).status, 401)
+  const fresh = await post('guest', {}, { cookie })
+  assert.equal(fresh.status, 201)
+  assert.notEqual((await fresh.json()).user.id, user.id)
+})
 
 test('Career reads the signed-in account and rank settlement requires a service credential', async (context) => {
   const { accounts, get, url } = await setup(context, { rankServiceToken: 'test-settlement-token' })

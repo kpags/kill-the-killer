@@ -1,5 +1,5 @@
 import { createServer } from 'node:http'
-import { timingSafeEqual } from 'node:crypto'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { rankForElo } from '../shared/ranking.js'
 import { formatSessionCookie, hashPassword, hashToken, newAccountKey, newToken, normalizeAccountKey,
   normalizeEmail, readSessionCookie, sessionSeconds, validPassword, validUsername, verifyPassword } from './security.js'
@@ -8,7 +8,9 @@ const invalidCredentials = 'Invalid username or password.'
 const invalidReset = 'The email or recovery key is incorrect.'
 const bodyLimit = 16 * 1024
 const rateWindowMs = 15 * 60 * 1000
-const limits = { register: 8, login: 30, 'reset-password': 20 }
+const limits = { register: 8, login: 30, guest: 60, 'reset-password': 20 }
+const guestLifetimeMs = 24 * 60 * 60 * 1000
+const guestSessionCapacity = 10_000
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
 
 function validRankedMatch({ matchId, modeId, players }) {
@@ -66,6 +68,7 @@ function validateNewPassword(password, confirmPassword) {
 
 export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger = console }) {
   const attempts = new Map()
+  const guests = new Map()
   const secureCookie = new URL(appOrigin).protocol === 'https:'
   const rankAuthorization = rankServiceToken && Buffer.from(hashToken(`Bearer ${rankServiceToken}`))
   let activeHashes = 0
@@ -90,6 +93,32 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
     }
   }
 
+  function findGuest(tokenHash) {
+    const guest = guests.get(tokenHash)
+    if (guest && guest.expiresAt.getTime() > Date.now()) return guest
+    if (guest) guests.delete(tokenHash)
+    return null
+  }
+
+  async function playAsGuest(response, tokenHash) {
+    const current = findGuest(tokenHash)
+    if (current) return send(response, 200, current)
+    if (tokenHash && await accounts.findSession(tokenHash)) {
+      throw new RequestError(409, 'Log out to play as a guest.')
+    }
+    if (guests.size >= guestSessionCapacity) throw new RequestError(429, 'Guest access is busy. Try again shortly.')
+    const token = newToken()
+    const id = randomUUID()
+    const guest = {
+      user: { id, username: `Guest-${id.slice(0, 8).toUpperCase()}`, isGuest: true },
+      expiresAt: new Date(Date.now() + guestLifetimeMs),
+    }
+    guests.set(hashToken(token), guest)
+    return send(response, 201, guest, {
+      'Set-Cookie': formatSessionCookie(token, secureCookie, { browserSession: true }),
+    })
+  }
+
   async function register(response, body) {
     const { username, password, confirmPassword } = body
     const email = normalizeEmail(body.email)
@@ -107,7 +136,7 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
     send(response, 201, { accountKey })
   }
 
-  async function login(response, body, previousToken, client) {
+  async function login(response, body, previousTokenHash, client) {
     const { username, password } = body
     if (!validUsername(username) || !validPassword(password)) throw new RequestError(401, invalidCredentials)
     if (!canAttempt(`login:${client}:${username.toLowerCase()}`, 8)) {
@@ -119,9 +148,11 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
     const token = newToken()
     const expiresAt = new Date(Date.now() + sessionSeconds * 1000)
     const accountKey = newAccountKey()
+    const wasGuest = guests.has(previousTokenHash)
     const session = await accounts.createSession(user, hashToken(token), expiresAt, hashToken(accountKey),
-      previousToken && hashToken(previousToken))
+      wasGuest ? undefined : previousTokenHash)
     if (!session) throw new RequestError(401, invalidCredentials)
+    if (wasGuest) guests.delete(previousTokenHash)
     send(response, 200, { user: { id: user.id, username: user.username }, expiresAt,
       ...(session.keyIssued ? { accountKey } : {}) },
       { 'Set-Cookie': formatSessionCookie(token, secureCookie) })
@@ -139,6 +170,7 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
       return send(response, 200, { players: await accounts.settleRankedMatch(match) })
     }
     const token = readSessionCookie(request.headers.cookie)
+    const tokenHash = token && hashToken(token)
     if (request.method === 'GET' && path === '/api/health') {
       try {
         await accounts.check()
@@ -148,13 +180,16 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
       }
     }
     if (request.method === 'GET' && path === '/api/auth/session') {
-      const session = token && await accounts.findSession(hashToken(token))
+      const guest = findGuest(tokenHash)
+      if (guest) return send(response, 200, guest)
+      const session = tokenHash && await accounts.findSession(tokenHash)
       if (!session) throw new RequestError(401, 'Log in to continue.')
       const rankId = Number.isInteger(session.elo) ? rankForElo(session.elo).id : undefined
       return send(response, 200, { user: { id: session.id, username: session.username, rankId }, expiresAt: session.expires_at })
     }
     if (request.method === 'GET' && path === '/api/auth/rank') {
-      const session = token && await accounts.findSession(hashToken(token))
+      if (findGuest(tokenHash)) throw new RequestError(403, 'Career is available to registered players.')
+      const session = tokenHash && await accounts.findSession(tokenHash)
       if (!session) throw new RequestError(401, 'Log in to continue.')
       return send(response, 200, { elo: session.elo })
     }
@@ -168,12 +203,13 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
       throw new RequestError(429, 'Too many requests. Try again later.')
     }
     if (action === 'logout') {
-      if (token) await accounts.deleteSession(hashToken(token))
+      if (tokenHash && !guests.delete(tokenHash)) await accounts.deleteSession(tokenHash)
       return send(response, 204, undefined, { 'Set-Cookie': formatSessionCookie(null, secureCookie) })
     }
     const body = await readBody(request)
+    if (action === 'guest') return playAsGuest(response, tokenHash)
     if (action === 'register') return register(response, body)
-    if (action === 'login') return login(response, body, token, client)
+    if (action === 'login') return login(response, body, tokenHash, client)
     const email = normalizeEmail(body.email)
     if (!email) throw new RequestError(400, 'Enter a valid email address.')
     const accountKey = normalizeAccountKey(body.accountKey)
@@ -184,6 +220,7 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
     if (!await accounts.completeReset(email, hashToken(accountKey), passwordHash, hashToken(replacement))) {
       throw new RequestError(400, invalidReset)
     }
+    guests.delete(tokenHash)
     send(response, 200, { accountKey: replacement },
       { 'Set-Cookie': formatSessionCookie(null, secureCookie) })
   }
@@ -197,6 +234,7 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
   })
   const sweep = setInterval(() => {
     for (const [key, attempt] of attempts) if (attempt.until <= Date.now()) attempts.delete(key)
+    for (const key of guests.keys()) findGuest(key)
     accounts.pruneExpired().catch(() => logger.error('Could not prune expired account records.'))
   }, rateWindowMs)
   sweep.unref()

@@ -50,11 +50,16 @@ async function submit(event) {
   if (hasConfirmation.value) fields.confirmPassword = confirmPassword.value
   if (currentMode === 'forgot') fields.accountKey = accountKey.value
 
+  return submitAccountRequest(endpoints[currentMode], fields)
+}
+
+async function submitAccountRequest(action, fields) {
+  if (pending.value) return
   pending.value = true
   try {
-    const data = await accountRequest(endpoints[currentMode], fields)
+    const data = await accountRequest(action, fields)
     toast.dismiss(formToast.id)
-    if (currentMode === 'login') emit('login', data)
+    if (action === 'login' || action === 'guest') emit('login', data)
     else emit('show-key', data.accountKey)
   } catch (failure) {
     toast.error(failure.status ? failure.message : 'Could not reach the account service. Try again.', formToast)
@@ -93,6 +98,8 @@ async function submit(event) {
           label="Confirm Password" autocomplete="new-password" :disabled="pending" />
         <button class="glass-button" type="submit" :disabled="pending">{{ pending ? 'Please wait…' : labels[mode] }}</button>
       </form>
+      <button v-if="mode === 'login'" class="glass-button account-guest" type="button" :disabled="pending"
+        @click="submitAccountRequest('guest', {})">Play As Guest</button>
       <nav class="account-links" :class="{ 'account-links-login': mode === 'login' }" aria-label="Account options">
         <template v-if="mode === 'login'">
           <a href="#create-account" @click.prevent="changeForm('register')">Create Account</a>
@@ -114,6 +121,11 @@ async function submit(event) {
 .account-form {
   display: grid;
   gap: 12px;
+}
+
+.account-guest {
+  width: 100%;
+  margin-top: 12px;
 }
 
 .account-form label {

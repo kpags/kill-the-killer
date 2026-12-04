@@ -1,6 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
-import { capacity, compareMaps, mapName, normalizePlayerName, roomStartError, roomTypes } from '../shared/lobbyRules.js'
+import { capacity, compareMaps, guestNameError, guestNameMaxLength, mapName, normalizeGuestName,
+  normalizePlayerName, roomStartError, roomTypes } from '../shared/lobbyRules.js'
 import gameModes from '../data/game_modes.json'
 import RankModel from './RankModel.vue'
 import { rankArt } from './rankArt.js'
@@ -38,6 +39,7 @@ const isHost = computed(() => props.room.hostId === props.playerId)
 const selectedMode = computed(() => modes.find(({ id }) => id === props.room.selectedModeId))
 const selectedMap = computed(() => maps.find(({ id }) => id === props.room.selectedMapId))
 const playerCount = computed(() => props.room.slots.filter(Boolean).length)
+const hasGuest = computed(() => props.room.slots.some((player) => player?.isGuest))
 const startError = computed(() => roomStartError(props.room.slots, props.room.roomType))
 const slotArt = computed(() => props.room.slots.map((player) => player && !player.isBot ? rankArt(player.rankId) : null))
 const hoveredRank = ref(null)
@@ -104,6 +106,7 @@ onUnmounted(() => {
 })
 
 function canEdit(player) {
+  if (player.isGuest) return player.id === props.playerId
   return isHost.value && player.isBot
 }
 
@@ -172,7 +175,7 @@ async function kickPlayer(player, event) {
 function saveName(player, event) {
   const input = event.currentTarget
   if (!drafts.has(player.id)) return
-  const name = normalizePlayerName(input.value)
+  const name = player.isGuest ? normalizeGuestName(input.value) : normalizePlayerName(input.value)
   drafts.delete(player.id)
   input.value = player.name
   if (!name) {
@@ -266,7 +269,8 @@ defineExpose({ focusHeading, readState })
           <label for="room-type">Room type</label>
           <select id="room-type" class="room-field" :value="room.roomType"
             :disabled="!isHost || reconnecting || roomTypePending" @change="selectRoomType">
-            <option v-for="(label, value) in roomTypes" :key="value" :value="value">{{ label }}</option>
+            <option v-for="(label, value) in roomTypes" :key="value" :value="value"
+              :disabled="value === 'ranked' && hasGuest">{{ label }}</option>
           </select>
         </div>
       </header>
@@ -332,14 +336,17 @@ defineExpose({ focusHeading, readState })
                 <span class="slot-number" :aria-label="`Slot ${index + 1}`">{{ index + 1 }}</span>
                 <div v-if="player && canEdit(player)" :key="player.id" class="player-info">
                   <label class="player-label" :for="`player-name-${index}`">
-                    Bot name
+                    {{ player.isGuest ? 'Your name' : 'Bot name' }}
                   </label>
                   <input
                     :id="`player-name-${index}`"
                     class="room-field player-name"
                     :value="drafts.get(player.id) ?? player.name"
-                    maxlength="10"
+                    :maxlength="player.isGuest ? guestNameMaxLength : 10"
+                    :aria-invalid="invalidPlayer === player.id"
+                    :aria-describedby="invalidPlayer === player.id ? `player-name-error-${index}` : undefined"
                     autocomplete="off"
+                    autocapitalize="off"
                     spellcheck="false"
                     :disabled="reconnecting"
                     @input="drafts.set(player.id, $event.target.value)"
@@ -370,7 +377,9 @@ defineExpose({ focusHeading, readState })
                   :disabled="reconnecting || roomTypePending" @click="addBot(index, $event)">
                   Add Bot
                 </button>
-                <p v-if="player && invalidPlayer === player.id" class="name-error" role="status">Use 1–10 letters, digits, or internal spaces.</p>
+                <p v-if="player && invalidPlayer === player.id" :id="`player-name-error-${index}`" class="name-error" role="status">
+                  {{ player.isGuest ? guestNameError : 'Use 1–10 letters, digits, or internal spaces.' }}
+                </p>
               </li>
             </ol>
           </section>

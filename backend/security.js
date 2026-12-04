@@ -41,8 +41,9 @@ export function readSessionCookie(cookies = '') {
   }
 }
 
-export function formatSessionCookie(token, secure) {
-  return `${sessionCookie}=${token ?? ''}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${token ? sessionSeconds : 0}${secure ? '; Secure' : ''}`
+export function formatSessionCookie(token, secure, { browserSession = false } = {}) {
+  const lifetime = token && browserSession ? '' : `; Max-Age=${token ? sessionSeconds : 0}`
+  return `${sessionCookie}=${token ?? ''}; Path=/; HttpOnly; SameSite=Lax${lifetime}${secure ? '; Secure' : ''}`
 }
 
 export async function hashPassword(password) {

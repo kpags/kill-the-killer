@@ -32,11 +32,12 @@ function createBotEncounter(players, _random, modeId, startedAt) {
   return game
 }
 
-async function setup(context, { autoLoadMap = true, ...options } = {}) {
+async function setup(context, { autoLoadMap = true, guestAccounts = [], ...options } = {}) {
   const authenticate = async (cookie) => {
     if (!cookie?.startsWith('test-account=')) return null
     const username = decodeURIComponent(cookie.slice('test-account='.length))
-    return { id: username, username, expiresAt: Date.now() + 60_000 }
+    return { id: username, username, expiresAt: Date.now() + 60_000,
+      ...(guestAccounts.includes(username) && { isGuest: true }) }
   }
   const server = createLobbyServer({ port: 0, host: '127.0.0.1', reconnectGraceMs: 500, authenticate, ...options })
   context.after(() => new Promise((resolve) => {
@@ -92,6 +93,109 @@ async function setup(context, { autoLoadMap = true, ...options } = {}) {
     }
   }
 }
+
+test('guest players can join Chill and reconnect, while Ranked joins and room changes are denied', async (context) => {
+  const guestName = 'Guest-12345678'
+  const connect = await setup(context, { guestAccounts: [guestName] })
+  const [rankedHost, chillHost, guest] = await Promise.all([connect(), connect(), connect(guestName)])
+  const ranked = await rankedHost.command('create')
+  assert.equal((await rankedHost.command('set_room_type', { roomType: 'ranked' })).error, undefined)
+  const { rooms: [rankedEntry] } = await rankedHost.command('list_rooms')
+  const chill = await chillHost.command('create')
+  const { rooms } = await guest.command('list_rooms')
+  assert.deepEqual(rooms.map(({ roomType }) => roomType), ['chill'])
+  assert.match((await guest.command('join', { code: ranked.room.code })).error, /only play in Chill/)
+  assert.match((await guest.command('join_public', { roomId: rankedEntry.id })).error, /only play in Chill/)
+
+  const publicJoin = await guest.command('join_public', { roomId: rooms[0].id })
+  assert.equal(publicJoin.room.slots[1].isGuest, true)
+  assert.equal(publicJoin.room.slots[1].rankId, undefined)
+  assert.equal(publicJoin.room.slots[0].isGuest, undefined)
+  assert.equal((await guest.command('leave')).error, undefined)
+
+  assert.equal((await chillHost.command('set_visibility', { isPublic: false })).error, undefined)
+  assert.deepEqual((await guest.command('list_rooms')).rooms, [])
+  const privateJoin = await guest.command('join', { code: chill.room.code })
+  assert.equal(privateJoin.playerId, privateJoin.room.slots[1].id)
+  guest.socket.close()
+  await chillHost.waitFor(({ room }) => room?.slots[1]?.connected === false)
+  assert.match((await chillHost.command('set_room_type', { roomType: 'ranked' })).error, /only play in Chill/)
+  const restored = await guest.reconnect()
+  const resumed = await restored.command('resume', { token: privateJoin.token })
+  assert.equal(resumed.playerId, privateJoin.playerId)
+  assert.equal(resumed.room.slots[1].isGuest, true)
+  assert.equal((await restored.command('leave')).error, undefined)
+  assert.equal((await chillHost.command('set_room_type', { roomType: 'ranked' })).error, undefined)
+})
+
+test('a guest can host Chill with a registered player and bot and equip the normal item loadout', async (context) => {
+  const guestName = 'Guest-89ABCDEF'
+  const connect = await setup(context, {
+    guestAccounts: [guestName],
+    createGame: (...arguments_) => {
+      const match = createParkSession(...arguments_)
+      assert.equal(match.ranking, undefined)
+      return match
+    },
+    settleRankedMatch: () => assert.fail('A guest match must never settle Ranked results'),
+  })
+  const [guest, player] = await Promise.all([connect(guestName), connect()])
+  const inventory = ['butterfly_knife', 'pistol', 'flashbang', 'tear_gas']
+  const perks = ['gomu_gomu', 'athletic']
+  const created = await guest.command('create', { inventory, perks })
+  assert.equal(created.room.roomType, 'chill')
+  assert.match((await guest.command('set_room_type', { roomType: 'ranked' })).error, /only play in Chill/)
+  const joined = await player.command('join', { code: created.room.code })
+  assert.equal((await guest.command('add_bot', { index: 2 })).error, undefined)
+  await ready(guest, created.playerId)
+  await ready(player, joined.playerId)
+  assert.equal((await guest.command('start')).error, undefined)
+  const { state } = await guest.waitFor(({ type }) => type === 'park')
+  assert.deepEqual(state.inventory, inventory)
+  assert.deepEqual(state.perks, perks)
+  assert.equal(state.rankResult, undefined)
+  assert.equal((await guest.command('equip_item', { itemId: 'pistol' })).error, undefined)
+})
+
+test('a guest name is editable by its owner and lasts for the current room and match', async (context) => {
+  const guestName = 'Guest-76543210'
+  const displayName = 'Nova!@#$%&12345'
+  let matchName
+  const connect = await setup(context, {
+    guestAccounts: [guestName],
+    createGame(players, ...options) {
+      matchName = players.find(({ isGuest }) => isGuest)?.name
+      return createParkSession(players, ...options)
+    },
+  })
+  const [host, guest] = await Promise.all([connect(), connect(guestName)])
+  const created = await host.command('create')
+  const joined = await guest.command('join', { code: created.room.code })
+  assert.equal(joined.room.slots[1].name, guestName)
+
+  for (const name of ['', `${displayName}a`, 'Nova 1', 'Nova\n']) {
+    assert.match((await guest.command('rename', { playerId: joined.playerId, name })).error, /without spaces/)
+  }
+  assert.ok((await host.command('rename', { playerId: joined.playerId, name: displayName })).error)
+  assert.ok((await guest.command('rename', { playerId: created.playerId, name: displayName })).error)
+  assert.ok((await host.command('rename', { playerId: created.playerId, name: displayName })).error)
+
+  assert.equal((await guest.command('rename', { playerId: joined.playerId, name: displayName })).error, undefined)
+  await host.waitFor(({ room }) => room?.slots[1]?.name === displayName)
+  guest.socket.close()
+  await host.waitFor(({ room }) => room?.slots[1]?.connected === false)
+  const restored = await guest.reconnect()
+  const resumed = await restored.command('resume', { token: joined.token })
+  assert.equal(resumed.room.slots[1].name, displayName)
+
+  await ready(host, created.playerId)
+  await ready(restored, joined.playerId)
+  assert.equal((await host.command('start')).error, undefined)
+  assert.equal(matchName, displayName)
+  assert.equal((await restored.command('leave')).error, undefined)
+  const nextRoom = await restored.command('create')
+  assert.equal(nextRoom.room.slots[0].name, guestName)
+})
 
 async function readyRoom(host, guests, { ranked = false, mapId, modeId } = {}) {
   const created = await host.command('create')

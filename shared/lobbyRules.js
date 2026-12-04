@@ -1,8 +1,12 @@
 export const capacity = 6
 export const roomTypes = { ranked: 'Ranked', chill: 'Chill' }
+export const guestRoomError = 'Guests can only play in Chill rooms.'
+export const guestNameMaxLength = 15
+export const guestNameError = `Use 1–${guestNameMaxLength} letters, digits, or symbols without spaces.`
 
 export function roomStartError(slots, roomType = 'chill') {
   const players = slots.filter(Boolean)
+  if (roomType === 'ranked' && players.some((player) => player.isGuest)) return guestRoomError
   if (roomType === 'ranked' && players.some((player) => player.isBot)) return 'Ranked rooms are for human players.'
   if (players.length < 2) return roomType === 'ranked'
     ? 'Invite another human player to start a Ranked match.'
@@ -33,4 +37,9 @@ export function normalizePlayerName(value) {
   if (typeof value !== 'string') return null
   const name = value.trim()
   return name.length <= 10 && /^[A-Za-z0-9]+(?: +[A-Za-z0-9]+)*$/.test(name) ? name : null
+}
+
+export function normalizeGuestName(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= guestNameMaxLength
+    && !/[^!-~]/.test(value) ? value : null
 }

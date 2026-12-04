@@ -13,6 +13,7 @@ export function createAccountVerifier(apiOrigin) {
     const { user, expiresAt } = await response.json()
     const expires = Date.parse(expiresAt)
     if (!user?.id || !user.username || !Number.isFinite(expires) || expires <= Date.now()) return null
+    if (user.isGuest === true) return { id: user.id, username: user.username, expiresAt: expires, isGuest: true }
     return { id: user.id, username: user.username, expiresAt: expires, rankId: rankById(user.rankId)?.id }
   }
 }

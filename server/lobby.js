@@ -1,7 +1,8 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { WebSocket, WebSocketServer } from 'ws'
-import { capacity, compareMaps, normalizeInviteCode, normalizePlayerName, roomStartError, roomTypes } from '../shared/lobbyRules.js'
+import { capacity, compareMaps, guestNameError, guestRoomError, normalizeGuestName, normalizeInviteCode,
+  normalizePlayerName, roomStartError, roomTypes } from '../shared/lobbyRules.js'
 import { rankAnimationMs, rankExitMs } from '../shared/ranking.js'
 import { playableMapIds } from '../shared/park.js'
 import { winnerDisplayMs } from '../shared/combat.js'
@@ -92,6 +93,7 @@ export function createLobbyServer({
         id: player.id,
         name: player.name,
         ...(!player.isBot && player.rankId && { rankId: player.rankId }),
+        ...(player.isGuest && { isGuest: true }),
         ready: player.ready,
         isBot: player.isBot,
         connected: player.isBot || Boolean(player.socket),
@@ -104,9 +106,10 @@ export function createLobbyServer({
     return room.slots.find((player) => player?.id === room.hostId && player.socket?.readyState === WebSocket.OPEN)
   }
 
-  function publicRooms() {
+  function publicRooms(chillOnly) {
     const entries = []
     for (const room of rooms.values()) {
+      if (chillOnly && room.roomType !== 'chill') continue
       const host = publicHost(room)
       if (host) entries.push({ id: room.publicId, hostName: host.name,
         playerCount: room.slots.filter(Boolean).length, modeId: room.selectedModeId, roomType: room.roomType })
@@ -315,6 +318,7 @@ export function createLobbyServer({
       accountId: socket.account.id,
       name: socket.account.username,
       rankId: socket.account.rankId,
+      isGuest: socket.account.isGuest === true,
       ready: false,
       isBot: false,
       perks: normalizePerkSlots(perks),
@@ -339,7 +343,7 @@ export function createLobbyServer({
     }
     const player = socket.player
 
-    if (type === 'list_rooms') return result({ rooms: publicRooms() })
+    if (type === 'list_rooms') return result({ rooms: publicRooms(socket.account.isGuest) })
 
     if (type === 'create' || type === 'join' || type === 'join_public' || type === 'resume') {
       if (player) return reject('Leave your current room first.')
@@ -354,6 +358,7 @@ export function createLobbyServer({
       if (type === 'resume') {
         const member = sessions.get(message.token)
         if (member?.accountId !== socket.account.id) return reject('Your room session has ended.', 'SESSION_ENDED')
+        if (socket.account.isGuest && member.room.roomType === 'ranked') return reject(guestRoomError, 'SESSION_ENDED')
         clearTimeout(member.expiry)
         member.room.loading?.ready.delete(member.id)
         const previousSocket = member.socket
@@ -403,6 +408,7 @@ export function createLobbyServer({
         room = rooms.get(code)
       }
       if (!room) return reject('Room not found or already closed.')
+      if (socket.account.isGuest && room.roomType === 'ranked') return reject(guestRoomError)
       if (room.game) return reject('The room has already started playing.')
       if (room.loading) return reject('The room is loading the map.')
       if (room.roomType === 'ranked' && room.slots.some((member) => member?.accountId === socket.account.id)) {
@@ -526,6 +532,7 @@ export function createLobbyServer({
         if (roomType === room.roomType) return result()
         const humans = room.slots.filter((member) => member && !member.isBot)
         if (roomType === 'ranked') {
+          if (humans.some((member) => member.isGuest)) return reject(guestRoomError)
           if (new Set(humans.map(({ accountId }) => accountId)).size !== humans.length) {
             return reject('Ranked requires a different account for each player.')
           }
@@ -570,9 +577,10 @@ export function createLobbyServer({
       }
       case 'rename': {
         const target = room.slots.find((member) => member && member.id === message.playerId)
-        if (!isHost || !target?.isBot) return reject('Only the host can edit bot names.')
-        const name = normalizePlayerName(message.name)
-        if (!name) return reject('Use 1–10 letters, digits, or internal spaces.')
+        const isOwnGuestName = target === player && player.isGuest
+        if (!isOwnGuestName && (!isHost || !target?.isBot)) return reject('Only the host can edit bot names.')
+        const name = isOwnGuestName ? normalizeGuestName(message.name) : normalizePlayerName(message.name)
+        if (!name) return reject(isOwnGuestName ? guestNameError : 'Use 1–10 letters, digits, or internal spaces.')
         target.name = name
         break
       }
@@ -599,7 +607,7 @@ export function createLobbyServer({
   function refreshAccount(socket) {
     socket.accountCheck ??= authenticate(socket.accountCookie).then((account) => {
       if (socket.readyState !== WebSocket.OPEN || !socket.account) return false
-      if (account?.id !== socket.account.id) {
+      if (account?.id !== socket.account.id || Boolean(account.isGuest) !== Boolean(socket.account.isGuest)) {
         endAccountSession(socket)
         return false
       }
