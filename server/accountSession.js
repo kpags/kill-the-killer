@@ -10,34 +10,37 @@ export function createAccountVerifier(apiOrigin) {
     })
     if (response.status === 401) return null
     if (!response.ok) throw new Error('Account verification is unavailable.')
-    const { user, expiresAt } = await response.json()
+    const { user, expiresAt, economy } = await response.json()
     const expires = Date.parse(expiresAt)
     if (!user?.id || !user.username || !Number.isFinite(expires) || expires <= Date.now()) return null
     if (user.isGuest === true) return { id: user.id, username: user.username, expiresAt: expires, isGuest: true }
-    return { id: user.id, username: user.username, expiresAt: expires, rankId: rankById(user.rankId)?.id }
+    const unlockedItemIds = Array.isArray(economy?.unlockedItemIds) ? economy.unlockedItemIds : undefined
+    return { id: user.id, username: user.username, expiresAt: expires, rankId: rankById(user.rankId)?.id, unlockedItemIds }
   }
 }
 
-export function createRankSettlement(apiOrigin, token) {
+export function createMatchSettlement(apiOrigin, token) {
   if (!token) return undefined
-  const url = new URL('/internal/rank-results', apiOrigin)
-  return async function settleRankedMatch(match) {
+  const url = new URL('/internal/match-results', apiOrigin)
+  return async function settleMatch(match) {
     const response = await fetch(url, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
       body: JSON.stringify(match),
       signal: AbortSignal.timeout(4000),
     })
-    if (!response.ok) {
-      throw Object.assign(new Error('Rank settlement failed.'), { status: response.status })
-    }
-    const { players } = await response.json()
+    if (!response.ok) throw Object.assign(new Error('Match settlement failed.'), { status: response.status })
+    const { ranks, awards } = await response.json()
     const validElo = (value) => Number.isInteger(value) && clampElo(value) === value
-    if (!Array.isArray(players) || players.length !== match.players.length
-      || !match.players.every(({ accountId }) => players.some((player) => player?.accountId === accountId
-        && validElo(player.before) && validElo(player.after)))) {
-      throw new Error('Rank settlement returned an invalid result.')
+    const validAmount = (value) => Number.isSafeInteger(value) && value >= 0
+    const players = new Map(match.players.map((player) => [player.accountId, player]))
+    if (!Array.isArray(ranks) || !Array.isArray(awards)
+      || ranks.length !== (match.roomType === 'ranked' ? players.size : 0)
+      || new Set(ranks.map(({ accountId }) => accountId)).size !== ranks.length
+      || ranks.some(({ accountId, before, after }) => !players.has(accountId) || !validElo(before) || !validElo(after))
+      || awards.some(({ accountId, ripc, kb }) => players.get(accountId)?.rewardPlacement == null || !validAmount(ripc) || !validAmount(kb))) {
+      throw new Error('Match settlement returned an invalid result.')
     }
-    return players
+    return { ranks, awards }
   }
 }

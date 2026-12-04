@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { clampElo, eloChange, rankForElo } from '../shared/ranking.js'
-import { rankedMatchResults, recordRankedDeath, recordRankedDeparture, trackRankedMatch } from '../server/parkRanking.js'
+import { matchCurrency } from '../shared/economy.js'
+import { matchResults, rankedMatchResults, recordRankedDeath, recordRankedDeparture, trackMatch,
+  trackRankedMatch } from '../server/parkRanking.js'
 
 test('Elo formulas weight placement and performance and clamp within the published ranks', () => {
   assert.equal(eloChange('Hitman', 1, { placement: 1, kills: 4, deaths: 0 }), 0)
@@ -60,4 +62,40 @@ test('Last Man Standing preserves survival placement for spectators who leave an
     ['one', 1, false], ['two', 2, false], ['three', 2, false], ['four', 4, true],
   ])
   assert.equal(places[0].kills, 2)
+})
+
+test('currency pays each place, rounds bonuses and replaces every second fifth-kill payout', () => {
+  for (const [modeId, roomType, amounts] of [
+    ['Hitman', 'chill', [385, 220, 165, 110, 88, 55]], ['Hitman', 'ranked', [420, 240, 180, 120, 96, 60]],
+    ['last_man_standing', 'chill', [220, 165, 121, 99, 83, 55]],
+    ['last_man_standing', 'ranked', [240, 180, 132, 108, 90, 60]],
+  ]) {
+    for (const [index, ripc] of amounts.entries()) {
+      assert.deepEqual(matchCurrency(modeId, roomType, { placement: index + 1, kills: 0 }), { ripc, kb: 0 })
+    }
+  }
+  const kills = [0, 4, 5, 9, 10, 15, 20]
+  assert.deepEqual(kills.map((kills) => matchCurrency('Hitman', 'chill', { placement: 1, kills }).kb), [0, 0, 1, 1, 3, 4, 6])
+  assert.deepEqual(kills.map((kills) => matchCurrency('last_man_standing', 'ranked', { placement: 1, kills }).kb), [0, 0, 2, 2, 5, 7, 10])
+  assert.equal(matchCurrency('last_man_standing', 'chill', { placement: 5, kills: 3 }).ripc, 86)
+})
+
+test('Chill currency counts assigned bot kills and ties, keeps standings and skips departed accounts', () => {
+  const players = new Map(['guest', 'bot', 'departed', 'spectator', 'forfeited'].map((id) => [id, {
+    id, accountId: id, penalties: 0, isBot: id === 'bot', isGuest: id === 'guest',
+  }]))
+  const game = { modeId: 'last_man_standing', players }
+  trackMatch(game, 'match', [...players.values()], 'chill')
+  recordRankedDeath(game, players.get('bot'), 'guest', true, 0, null, 30)
+  recordRankedDeath(game, players.get('departed'), 'guest', false, 0, null, 20)
+  recordRankedDeath(game, players.get('spectator'), 'guest', false, 0, null, 20)
+  recordRankedDeath(game, { id: 'npc' }, 'guest', false, 0, null, 25)
+  for (const id of ['departed', 'forfeited']) {
+    recordRankedDeparture(game, players.get(id))
+    players.delete(id)
+  }
+  assert.deepEqual(matchResults(game).players, [
+    { accountId: 'guest', isGuest: true, rewardPlacement: 1, kills: 1 },
+    { accountId: 'spectator', isGuest: false, rewardPlacement: 3, kills: 0 },
+  ])
 })

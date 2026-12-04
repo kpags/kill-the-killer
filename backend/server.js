@@ -1,6 +1,9 @@
 import { createServer } from 'node:http'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { rankForElo } from '../shared/ranking.js'
+import { currencyNames, matchCurrency, startingWallet } from '../shared/economy.js'
+import { inventory } from '../shared/inventory.js'
+import { accountEconomy } from './accounts.js'
 import { formatSessionCookie, hashPassword, hashToken, newAccountKey, newToken, normalizeAccountKey,
   normalizeEmail, readSessionCookie, sessionSeconds, validPassword, validUsername, verifyPassword } from './security.js'
 
@@ -22,6 +25,20 @@ function validRankedMatch({ matchId, modeId, players }) {
     && typeof player.forfeited === 'boolean'
     && [player.score, player.kills, player.deaths, player.penalties]
       .every((value) => Number.isInteger(value) && value >= 0 && value <= 2_147_483_647))
+    && new Set(players.map(({ accountId }) => accountId)).size === players.length
+}
+
+function validMatchSettlement(match) {
+  const { matchId, modeId, roomType, playerCount, players } = match
+  if (typeof matchId !== 'string' || !uuid.test(matchId) || !['Hitman', 'last_man_standing'].includes(modeId)
+    || !['ranked', 'chill'].includes(roomType) || !Number.isInteger(playerCount) || playerCount < 2 || playerCount > 6
+    || !Array.isArray(players) || players.length > playerCount) return false
+  if (roomType === 'ranked' && (playerCount !== players.length || !validRankedMatch(match))) return false
+  return players.every((player) => player && typeof player.accountId === 'string' && uuid.test(player.accountId)
+    && typeof player.isGuest === 'boolean' && !(roomType === 'ranked' && player.isGuest)
+    && Number.isInteger(player.kills) && player.kills >= 0 && player.kills < 2_147_483_000
+    && (player.rewardPlacement === null ? roomType === 'ranked'
+      : Number.isInteger(player.rewardPlacement) && player.rewardPlacement >= 1 && player.rewardPlacement <= playerCount))
     && new Set(players.map(({ accountId }) => accountId)).size === players.length
 }
 
@@ -69,6 +86,7 @@ function validateNewPassword(password, confirmPassword) {
 export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger = console }) {
   const attempts = new Map()
   const guests = new Map()
+  const guestTokens = new Map()
   const secureCookie = new URL(appOrigin).protocol === 'https:'
   const rankAuthorization = rankServiceToken && Buffer.from(hashToken(`Bearer ${rankServiceToken}`))
   let activeHashes = 0
@@ -96,13 +114,24 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
   function findGuest(tokenHash) {
     const guest = guests.get(tokenHash)
     if (guest && guest.expiresAt.getTime() > Date.now()) return guest
-    if (guest) guests.delete(tokenHash)
+    if (guest) removeGuest(tokenHash)
     return null
+  }
+
+  function removeGuest(tokenHash) {
+    const guest = guests.get(tokenHash)
+    if (!guest) return false
+    guestTokens.delete(guest.user.id)
+    return guests.delete(tokenHash)
+  }
+
+  function guestSession({ user, expiresAt, wallet }) {
+    return { user, expiresAt, economy: { wallet, unlockedItemIds: Object.keys(inventory) } }
   }
 
   async function playAsGuest(response, tokenHash) {
     const current = findGuest(tokenHash)
-    if (current) return send(response, 200, current)
+    if (current) return send(response, 200, guestSession(current))
     if (tokenHash && await accounts.findSession(tokenHash)) {
       throw new RequestError(409, 'Log out to play as a guest.')
     }
@@ -112,11 +141,34 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
     const guest = {
       user: { id, username: `Guest-${id.slice(0, 8).toUpperCase()}`, isGuest: true },
       expiresAt: new Date(Date.now() + guestLifetimeMs),
+      wallet: { ...startingWallet },
+      rewards: new Map(),
     }
-    guests.set(hashToken(token), guest)
-    return send(response, 201, guest, {
+    const hash = hashToken(token)
+    guests.set(hash, guest)
+    guestTokens.set(id, hash)
+    return send(response, 201, guestSession(guest), {
       'Set-Cookie': formatSessionCookie(token, secureCookie, { browserSession: true }),
     })
+  }
+
+  async function settleMatch(match) {
+    const registered = match.players.filter(({ isGuest }) => !isGuest)
+    const result = registered.length ? await accounts.settleMatch({ ...match, players: registered }) : { ranks: [], awards: [] }
+    for (const player of match.players) {
+      if (!player.isGuest) continue
+      const guest = findGuest(guestTokens.get(player.accountId))
+      if (!guest) continue
+      let award = guest.rewards.get(match.matchId)
+      if (!award) {
+        award = matchCurrency(match.modeId, match.roomType, { placement: player.rewardPlacement, kills: player.kills })
+        guest.wallet.ripc += award.ripc
+        guest.wallet.kb += award.kb
+        guest.rewards.set(match.matchId, award)
+      }
+      result.awards.push({ accountId: player.accountId, ...award })
+    }
+    return result
   }
 
   async function register(response, body) {
@@ -152,20 +204,24 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
     const session = await accounts.createSession(user, hashToken(token), expiresAt, hashToken(accountKey),
       wasGuest ? undefined : previousTokenHash)
     if (!session) throw new RequestError(401, invalidCredentials)
-    if (wasGuest) guests.delete(previousTokenHash)
-    send(response, 200, { user: { id: user.id, username: user.username }, expiresAt,
+    if (wasGuest) removeGuest(previousTokenHash)
+    send(response, 200, { user: { id: user.id, username: user.username }, expiresAt, economy: accountEconomy(user),
       ...(session.keyIssued ? { accountKey } : {}) },
       { 'Set-Cookie': formatSessionCookie(token, secureCookie) })
   }
 
   async function handle(request, response) {
     const path = request.url?.split('?')[0]
-    if (request.method === 'POST' && path === '/internal/rank-results') {
+    if (request.method === 'POST' && (path === '/internal/rank-results' || path === '/internal/match-results')) {
       const authorization = Buffer.from(hashToken(request.headers.authorization ?? ''))
       if (!rankAuthorization || !timingSafeEqual(authorization, rankAuthorization)) {
         throw new RequestError(403, 'Rank settlement requires service authorization.')
       }
       const match = await readBody(request)
+      if (path === '/internal/match-results') {
+        if (!validMatchSettlement(match)) throw new RequestError(400, 'Invalid match results.')
+        return send(response, 200, await settleMatch(match))
+      }
       if (!validRankedMatch(match)) throw new RequestError(400, 'Invalid ranked match results.')
       return send(response, 200, { players: await accounts.settleRankedMatch(match) })
     }
@@ -181,11 +237,12 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
     }
     if (request.method === 'GET' && path === '/api/auth/session') {
       const guest = findGuest(tokenHash)
-      if (guest) return send(response, 200, guest)
+      if (guest) return send(response, 200, guestSession(guest))
       const session = tokenHash && await accounts.findSession(tokenHash)
       if (!session) throw new RequestError(401, 'Log in to continue.')
       const rankId = Number.isInteger(session.elo) ? rankForElo(session.elo).id : undefined
-      return send(response, 200, { user: { id: session.id, username: session.username, rankId }, expiresAt: session.expires_at })
+      return send(response, 200, { user: { id: session.id, username: session.username, rankId }, expiresAt: session.expires_at,
+        economy: accountEconomy(session) })
     }
     if (request.method === 'GET' && path === '/api/auth/rank') {
       if (findGuest(tokenHash)) throw new RequestError(403, 'Career is available to registered players.')
@@ -194,7 +251,7 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
       return send(response, 200, { elo: session.elo })
     }
     const action = path?.startsWith('/api/auth/') && path.slice('/api/auth/'.length)
-    if (request.method !== 'POST' || !(action === 'logout' || Object.hasOwn(limits, action))) {
+    if (request.method !== 'POST' || !(action === 'logout' || action === 'purchase-item' || Object.hasOwn(limits, action))) {
       throw new RequestError(404, 'The endpoint was not found.')
     }
     if (request.headers.origin !== appOrigin) throw new RequestError(403, 'This origin cannot submit account requests.')
@@ -203,13 +260,28 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
       throw new RequestError(429, 'Too many requests. Try again later.')
     }
     if (action === 'logout') {
-      if (tokenHash && !guests.delete(tokenHash)) await accounts.deleteSession(tokenHash)
+      if (tokenHash && !removeGuest(tokenHash)) await accounts.deleteSession(tokenHash)
       return send(response, 204, undefined, { 'Set-Cookie': formatSessionCookie(null, secureCookie) })
     }
     const body = await readBody(request)
     if (action === 'guest') return playAsGuest(response, tokenHash)
     if (action === 'register') return register(response, body)
     if (action === 'login') return login(response, body, tokenHash, client)
+    if (action === 'purchase-item') {
+      if (findGuest(tokenHash)) throw new RequestError(403, 'All items are already available to guests.')
+      const session = tokenHash && await accounts.findSession(tokenHash)
+      if (!session) throw new RequestError(401, 'Log in to continue.')
+      const { itemId } = body
+      if (typeof itemId !== 'string' || !Object.hasOwn(inventory, itemId)) throw new RequestError(400, 'Unknown inventory item.')
+      const price = inventory[itemId].price
+      if (price?.value == null) return send(response, 200, { economy: accountEconomy(session), chargedAmount: 0 })
+      if (!Object.hasOwn(currencyNames, price.currency) || !Number.isSafeInteger(price.value) || price.value < 0) {
+        throw new RequestError(503, 'This item is temporarily unavailable.')
+      }
+      const purchase = await accounts.purchaseItem(session.id, itemId, price)
+      if (!purchase) throw new RequestError(409, 'Not enough money')
+      return send(response, 200, purchase)
+    }
     const email = normalizeEmail(body.email)
     if (!email) throw new RequestError(400, 'Enter a valid email address.')
     const accountKey = normalizeAccountKey(body.accountKey)
@@ -220,7 +292,7 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
     if (!await accounts.completeReset(email, hashToken(accountKey), passwordHash, hashToken(replacement))) {
       throw new RequestError(400, invalidReset)
     }
-    guests.delete(tokenHash)
+    removeGuest(tokenHash)
     send(response, 200, { accountKey: replacement },
       { 'Set-Cookie': formatSessionCookie(null, secureCookie) })
   }

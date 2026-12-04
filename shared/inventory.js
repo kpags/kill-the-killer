@@ -12,6 +12,7 @@ export const tearGasItem = 'tear_gas'
 export const flashbangItem = 'flashbang'
 export const matchInventoryIds = ['fist', blowgunItem, smokeItem, rockItem]
 export const inventorySlotTypes = ['melee', 'range', 'utility', 'utility']
+export const freeInventoryIds = Object.keys(inventory).filter((id) => inventory[id].price?.value == null)
 export const deployedUtilityIds = [smokeItem, tearGasItem, flashbangItem]
 export const itemCooldownMs = Object.fromEntries(Object.entries(inventory)
   .filter(([, item]) => item.cooldown_in_seconds != null)
@@ -34,4 +35,17 @@ export function normalizeInventorySlots(value) {
     slots.push(inventoryCategory(item) === type && !slots.includes(item) ? item : null)
   }
   return slots
+}
+
+export function unlockedInventorySlots(value, unlockedIds = freeInventoryIds) {
+  const unlocked = new Set(unlockedIds)
+  const slots = normalizeInventorySlots(value)
+  const available = new Set(slots.filter((id) => unlocked.has(id)))
+  return slots.map((id, index) => {
+    if (!id || unlocked.has(id)) return id
+    const starter = [matchInventoryIds[index], ...matchInventoryIds].find((candidate) => unlocked.has(candidate)
+      && !available.has(candidate) && inventoryCategory(candidate) === inventorySlotTypes[index])
+    if (starter) available.add(starter)
+    return starter ?? null
+  })
 }

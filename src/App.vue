@@ -8,6 +8,7 @@ import GameShell from './GameShell.vue'
 import { accountRequest } from './accountApi.js'
 
 const user = ref(null)
+const economy = ref(null)
 const checking = ref(true)
 const sessionUnavailable = ref(false)
 const issuedKey = ref(null)
@@ -22,21 +23,23 @@ function setSession(session) {
   revision++
   clearTimeout(sessionExpiry)
   user.value = session?.user ?? null
+  economy.value = session?.economy ?? null
   const expiresAt = Date.parse(session?.expiresAt)
   if (user.value && Number.isFinite(expiresAt)) {
     sessionExpiry = setTimeout(() => setSession(null), Math.max(0, expiresAt - Date.now()))
   }
 }
 
-function checkSession() {
-  if (sessionRequest) return sessionRequest
+function checkSession(refresh = false) {
+  if (sessionRequest && refresh !== true) return sessionRequest
+  if (refresh === true) revision++
   const requestedRevision = revision
   if (sessionUnavailable.value) {
     checking.value = true
     sessionUnavailable.value = false
     toast.dismiss('account-session')
   }
-  sessionRequest = accountRequest('session').then((session) => {
+  const request = accountRequest('session').then((session) => {
     if (!disposed && revision === requestedRevision) setSession(session)
   }).catch((error) => {
     if (disposed || revision !== requestedRevision) return
@@ -46,10 +49,28 @@ function checkSession() {
       toast.error('Could not reach the account service.', { id: 'account-session', duration: Infinity })
     }
   }).finally(() => {
-    sessionRequest = null
-    if (!disposed) checking.value = false
+    if (sessionRequest === request) {
+      sessionRequest = null
+      if (!disposed) checking.value = false
+    }
   })
-  return sessionRequest
+  sessionRequest = request
+  return request
+}
+
+async function purchaseItem(itemId) {
+  const accountId = user.value?.id
+  try {
+    const result = await accountRequest('purchase-item', { itemId })
+    if (!disposed && user.value?.id === accountId) {
+      revision++
+      economy.value = result.economy
+    }
+    return result.chargedAmount
+  } catch (error) {
+    if (!disposed && user.value?.id === accountId) checkSession(true)
+    throw error
+  }
 }
 
 function login(session) {
@@ -108,7 +129,8 @@ onUnmounted(() => {
     <Transition name="logout-slide" :css="slideToLogin" :duration="300" @before-leave="deactivateOutgoingPage"
       @after-enter="slideToLogin = false" @enter-cancelled="slideToLogin = false">
       <div v-if="user" :key="user.id">
-        <GameShell :account-id="user.id" :is-guest="user.isGuest" @logout="logout" @check-session="checkSession" />
+        <GameShell :account-id="user.id" :is-guest="user.isGuest" :economy="economy" :purchase-item="purchaseItem"
+          @logout="logout" @check-session="checkSession(true)" />
       </div>
       <AuthPage v-else key="login" @login="login" @show-key="showKey" />
     </Transition>

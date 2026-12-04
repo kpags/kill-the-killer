@@ -11,10 +11,10 @@ import { createParkSession, interactInPark, lockFiringRangeInPark, parkView, pla
 import { advanceParkCombat, announceStartupDisconnects, attackInPark, equipParkItem, removeParkPlayer, spectateInPark, startParkItemSkill,
   stopParkItemSkill, stunInPark } from './parkCombat.js'
 import { useSmokeInPark, useUtilityInPark } from './parkSmoke.js'
-import { normalizeInventorySlots } from '../shared/inventory.js'
+import { normalizeInventorySlots, unlockedInventorySlots } from '../shared/inventory.js'
 import { normalizePerkSlots } from '../shared/perks.js'
 import { readParkArt, uploadParkArt } from './parkArt.js'
-import { rankedMatchResults, trackRankedMatch } from './parkRanking.js'
+import { matchResults, rankedMatchResults, trackMatch, trackRankedMatch } from './parkRanking.js'
 import { resolveParkDeparture } from './parkMatch.js'
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
@@ -37,6 +37,7 @@ export function createLobbyServer({
   availableMapIds = mapIds,
   createGame = createParkSession,
   authenticate = async () => null,
+  settleMatch,
   settleRankedMatch,
   rankReturnMs = rankExitMs,
   logger = console,
@@ -46,7 +47,7 @@ export function createLobbyServer({
 } = {}) {
   const rooms = new Map()
   const sessions = new Map()
-  const rankRetries = new Set()
+  const settlementRetries = new Set()
   let closing = false
 
   function acceptsOrigin(origin, hostHeader) {
@@ -130,29 +131,32 @@ export function createLobbyServer({
     if (game && !game.stopVote && !game.result && now >= game.matchEndsAt) advanceParkCombat(game, now)
   }
 
-  function settleGameRank(game) {
-    if (!game.ranking || game.ranking.settlement) return
-    const match = rankedMatchResults(game)
+  function settleGame(game) {
+    if (!game.standings || game.standings.settlement) return
+    const match = settleMatch ? matchResults(game) : rankedMatchResults(game)
     const settlement = { startedAt: performance.now(), attempts: 0, results: null }
-    game.ranking.settlement = settlement
+    game.standings.settlement = settlement
 
     async function attempt() {
       if (closing) return
       settlement.attempts++
       try {
-        const results = await settleRankedMatch(match)
-        settlement.results = new Map(results.map(({ accountId, before, after }) => [accountId, { before, after }]))
+        const { ranks, awards } = settleMatch ? await settleMatch(match) : { ranks: await settleRankedMatch(match), awards: [] }
+        settlement.results = new Map(ranks.map(({ accountId, before, after }) => [accountId, { before, after }]))
+        for (const { accountId, ripc, kb } of awards) {
+          settlement.results.set(accountId, { ...settlement.results.get(accountId), currency: { ripc, kb } })
+        }
         settlement.readyAt = matchTime(game)
       } catch (error) {
-        logger.error('Could not settle ranked match.', { matchId: match.matchId, status: error.status, attempts: settlement.attempts })
+        logger.error('Could not settle match rewards.', { matchId: match.matchId, status: error.status, attempts: settlement.attempts })
         if (closing || (error.status >= 400 && error.status < 500 && error.status !== 429)
           || performance.now() - settlement.startedAt >= 300_000) return
         const timer = setTimeout(() => {
-          rankRetries.delete(timer)
+          settlementRetries.delete(timer)
           attempt()
         }, Math.min(30_000, 1000 * 2 ** (settlement.attempts - 1)))
         timer.unref()
-        rankRetries.add(timer)
+        settlementRetries.add(timer)
       }
     }
 
@@ -161,22 +165,24 @@ export function createLobbyServer({
 
   function rankResultView(game, player, now) {
     const winnerEndsAt = game.resultAt + winnerDisplayMs
-    if (!game.ranking || !game.result || now < winnerEndsAt) return undefined
-    const settlement = game.ranking.settlement
-    if (!settlement.results) return { endsAt: winnerEndsAt + rankReturnMs }
+    const settlement = game.standings?.settlement
+    if (!settlement || now < winnerEndsAt) return undefined
+    const ranked = Boolean(game.ranking)
+    if (!settlement.results) return { ranked, endsAt: winnerEndsAt + rankReturnMs }
     const startsAt = Math.max(winnerEndsAt, settlement.readyAt)
-    return { ...settlement.results.get(player.accountId), startsAt, endsAt: startsAt + rankAnimationMs + rankReturnMs }
+    return { ranked, ...settlement.results.get(player.accountId), startsAt,
+      endsAt: startsAt + (ranked ? rankAnimationMs : 0) + rankReturnMs }
   }
 
   function broadcastPark(room, wallTime = performance.now()) {
     const now = matchTime(room.game, wallTime)
     updateMatchDeadline(room.game, now)
-    if (room.game.result) settleGameRank(room.game)
+    if (room.game.result) settleGame(room.game)
     if (room.game.result && now >= room.game.resultAt) {
       const winnerEndsAt = room.game.resultAt + winnerDisplayMs
-      const settlement = room.game.ranking?.settlement
+      const settlement = room.game.standings?.settlement
       const endsAt = !settlement ? winnerEndsAt : settlement.results
-        ? Math.max(winnerEndsAt, settlement.readyAt) + rankAnimationMs + rankReturnMs
+        ? Math.max(winnerEndsAt, settlement.readyAt) + (room.game.ranking ? rankAnimationMs : 0) + rankReturnMs
         : winnerEndsAt + rankReturnMs
       if (now >= endsAt) {
         closeRoom(room)
@@ -238,7 +244,8 @@ export function createLobbyServer({
       room.game = createGame(players, Math.random, room.selectedModeId, wallTime, room.selectedMapId)
       room.game.loadingId = loading.id
       room.game.lastStepAt = wallTime
-      if (room.roomType === 'ranked') trackRankedMatch(room.game, randomUUID(), players)
+      if (settleMatch) trackMatch(room.game, randomUUID(), players, room.roomType)
+      else if (room.roomType === 'ranked') trackRankedMatch(room.game, randomUUID(), players)
       announceStartupDisconnects(room.game, loading.departures, wallTime)
       room.loading = null
     }
@@ -296,10 +303,10 @@ export function createLobbyServer({
 
     const now = matchTime(room.game, wallTime)
     updateMatchDeadline(room.game, now)
-    if (room.game?.result) settleGameRank(room.game)
+    if (room.game?.result) settleGame(room.game)
     room.slots[index] = null
     if (room.game) removeParkPlayer(room.game, player.id, now)
-    if (room.game?.result) settleGameRank(room.game)
+    if (room.game?.result) settleGame(room.game)
     detach(player)
     if (wasHost && !transferHost(room)) return closeRoom(room)
     if (room.game?.stopVote) {
@@ -322,7 +329,8 @@ export function createLobbyServer({
       ready: false,
       isBot: false,
       perks: normalizePerkSlots(perks),
-      inventory: normalizeInventorySlots(inventory),
+      inventory: socket.account.isGuest ? normalizeInventorySlots(inventory)
+        : unlockedInventorySlots(inventory, socket.account.unlockedItemIds),
       socket,
       room,
     }
@@ -510,7 +518,7 @@ export function createLobbyServer({
         if (startError) return reject(startError)
         const players = room.slots.filter(Boolean)
         if (room.roomType === 'ranked') {
-          if (!settleRankedMatch) return reject('Ranked is unavailable while rank saving is unconfigured.')
+          if (!settleMatch && !settleRankedMatch) return reject('Ranked is unavailable while rank saving is unconfigured.')
           if (new Set(players.map(({ accountId }) => accountId)).size !== players.length) {
             return reject('Ranked requires a different account for each player.')
           }
@@ -705,7 +713,7 @@ export function createLobbyServer({
   simulation.unref()
   server.on('close', () => {
     closing = true
-    for (const timer of rankRetries) clearTimeout(timer)
+    for (const timer of settlementRetries) clearTimeout(timer)
     clearInterval(heartbeat)
     clearInterval(refreshAccounts)
     clearInterval(simulation)

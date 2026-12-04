@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { normalizeInviteCode } from '../shared/lobbyRules.js'
-import { normalizeInventorySlots } from '../shared/inventory.js'
+import { freeInventoryIds, inventory, normalizeInventorySlots, unlockedInventorySlots } from '../shared/inventory.js'
 import { normalizePerkSlots } from '../shared/perks.js'
 import RoomLobby from './RoomLobby.vue'
 import RoomBrowser from './RoomBrowser.vue'
@@ -9,16 +9,21 @@ import ParkGame from './ParkGame.vue'
 import AudioSettings from './AudioSettings.vue'
 import CareerPage from './CareerPage.vue'
 import PerksInventory from './PerksInventory.vue'
+import CurrencyAmounts from './CurrencyAmounts.vue'
 import { createRoomConnection } from './roomConnection.js'
 import { useGameAudio } from './menuAudio.js'
 
-const props = defineProps({ accountId: { type: String, required: true }, isGuest: Boolean })
+const props = defineProps({
+  accountId: { type: String, required: true }, isGuest: Boolean, economy: Object,
+  purchaseItem: { type: Function, required: true },
+})
 const emit = defineEmits(['logout', 'check-session'])
 const actions = ['Play', ...(props.isGuest ? [] : ['Career']), 'Perks & Inventory', 'Settings']
 const roomListRefreshMs = 1500
 const audioStorageKey = 'kill-the-killer-audio-settings'
 const perkStorageKey = 'kill-the-killer-perks'
 const inventoryStorageKey = 'kill-the-killer-inventory'
+const accountInventoryKey = `${inventoryStorageKey}:${props.accountId}`
 const guestLoadoutKey = 'kill-the-killer-guest-loadout'
 const defaultAudioLevel = 20
 const lobby = ref(null)
@@ -45,7 +50,10 @@ const careerOpen = ref(false)
 const career = ref(null)
 const careerButton = ref(null)
 const equippedPerks = ref(normalizePerkSlots(loadLoadout(perkStorageKey, 'perks')))
-const equippedInventory = ref(normalizeInventorySlots(loadLoadout(inventoryStorageKey, 'inventory')))
+const unlockedItemIds = computed(() => props.isGuest ? Object.keys(inventory) : props.economy?.unlockedItemIds ?? freeInventoryIds)
+const savedInventory = loadInventory()
+const equippedInventory = ref(props.isGuest ? normalizeInventorySlots(savedInventory)
+  : unlockedInventorySlots(savedInventory, unlockedItemIds.value))
 const audioSettings = ref(loadAudioSettings())
 const mobileQuery = window.matchMedia('(hover: none) and (any-pointer: coarse)')
 const portraitQuery = window.matchMedia('(orientation: portrait)')
@@ -109,6 +117,23 @@ function loadLoadout(storageKey, field) {
   } catch {}
 }
 
+function loadInventory() {
+  if (props.isGuest) return loadLoadout(accountInventoryKey, 'inventory')
+  try {
+    const saved = window.localStorage.getItem(accountInventoryKey)
+    if (saved !== null) return JSON.parse(saved)
+    if (props.economy?.legacyInventory) {
+      const legacy = window.localStorage.getItem(inventoryStorageKey)
+      if (legacy !== null) {
+        const slots = unlockedInventorySlots(JSON.parse(legacy), unlockedItemIds.value)
+        window.localStorage.setItem(accountInventoryKey, JSON.stringify(slots))
+        window.localStorage.removeItem(inventoryStorageKey)
+        return slots
+      }
+    }
+  } catch {}
+}
+
 function saveLoadout(storageKey, value) {
   try {
     if (props.isGuest) {
@@ -122,7 +147,7 @@ function saveLoadout(storageKey, value) {
 }
 
 watch(equippedPerks, (perks) => saveLoadout(perkStorageKey, perks), { flush: 'sync' })
-watch(equippedInventory, (items) => saveLoadout(inventoryStorageKey, items), { flush: 'sync' })
+watch(equippedInventory, (items) => saveLoadout(accountInventoryKey, items), { flush: 'sync' })
 
 watch(audioSettings, (levels) => {
   try {
@@ -142,6 +167,7 @@ const { playCombatSounds, getFireworksSceneTime } = useGameAudio(audioSettings, 
 
 watch(room, (value, previous) => {
   if (value && !previous && !joinFormOpen.value) lobby.value?.focusHeading()
+  if (!value && previous?.phase === 'park') emit('check-session')
 }, { flush: 'post' })
 
 watch(() => browserOpen.value && !room.value, (active, _, onCleanup) => {
@@ -266,6 +292,11 @@ async function closeHomePerks() {
   homePerksButton.value?.focus()
 }
 
+function openHomePerks() {
+  homePerksOpen.value = true
+  emit('check-session')
+}
+
 async function closeCareer() {
   careerOpen.value = false
   await nextTick()
@@ -322,41 +353,37 @@ onUnmounted(() => {
     :play-sounds="playCombatSounds"
     :get-fireworks-scene-time="getFireworksSceneTime"
   />
-  <RoomLobby
-    v-else-if="room"
-    ref="lobby"
-    :room="room"
-    :player-id="playerId"
-    :reconnecting="reconnecting"
-    :command="connection.command"
-    :leave="leaveRoom"
-  />
-  <RoomBrowser v-else-if="browserOpen" ref="browser" :rooms="publicRooms" :pending="pending" :notice="browserError || roomListError"
-    @back="closeRoomBrowser" @create="openRoom('create')" @join-code="showJoinForm" @join-room="openRoom('join_public', { roomId: $event })" />
-  <PerksInventory v-else-if="homePerksOpen" v-model="equippedPerks" v-model:items="equippedInventory"
-    class="game-scene" @back="closeHomePerks" />
-  <CareerPage v-else-if="careerOpen && !isGuest" ref="career" class="game-scene" @back="closeCareer" @check-session="emit('check-session')" />
-  <main v-else ref="home" class="home game-scene" :class="{ 'home-settings-open': homeSettingsOpen }">
-    <section class="home-menu" aria-labelledby="game-title">
-      <h1 id="game-title">Kill the Killer</h1>
+  <div v-else class="menu-shell" :class="{ 'menu-with-wallet': economy }">
+    <CurrencyAmounts v-if="economy" class="menu-wallet" :amounts="economy.wallet" />
+    <RoomLobby v-if="room" ref="lobby" :room="room" :player-id="playerId" :reconnecting="reconnecting"
+      :command="connection.command" :leave="leaveRoom" />
+    <RoomBrowser v-else-if="browserOpen" ref="browser" :rooms="publicRooms" :pending="pending" :notice="browserError || roomListError"
+      @back="closeRoomBrowser" @create="openRoom('create')" @join-code="showJoinForm" @join-room="openRoom('join_public', { roomId: $event })" />
+    <PerksInventory v-else-if="homePerksOpen" v-model="equippedPerks" v-model:items="equippedInventory"
+      :unlocked-item-ids="unlockedItemIds" :purchase-item="purchaseItem" class="game-scene" @back="closeHomePerks" />
+    <CareerPage v-else-if="careerOpen && !isGuest" ref="career" class="game-scene" @back="closeCareer" @check-session="emit('check-session')" />
+    <main v-else ref="home" class="home game-scene" :class="{ 'home-settings-open': homeSettingsOpen }">
+      <section class="home-menu" aria-labelledby="game-title">
+        <h1 id="game-title">Kill the Killer</h1>
 
-      <AudioSettings v-if="homeSettingsOpen" ref="homeSettings" v-model="audioSettings"
-        @back="closeHomeSettings" @keydown.esc.prevent="closeHomeSettings" />
-      <div v-else class="menu-actions">
-        <button id="play" class="glass-button" type="button" :disabled="pending || reconnecting" @click="showRoomBrowser">Play</button>
-        <button v-if="!isGuest" ref="careerButton" class="glass-button" type="button" :disabled="pending || reconnecting"
-          @click="careerOpen = true">Career</button>
-        <button ref="homePerksButton" class="glass-button" type="button" :disabled="pending || reconnecting"
-          @click="homePerksOpen = true">Perks &amp; Inventory</button>
-        <button ref="homeSettingsButton" class="glass-button" type="button" :disabled="pending || reconnecting"
-          @click="openHomeSettings">Settings</button>
-        <button class="glass-button" type="button" @click="emit('logout')">{{ isGuest ? 'Back to login' : 'Log out' }}</button>
-      </div>
-      <p class="menu-notice" role="status" aria-live="polite" aria-atomic="true">
-        <span v-if="homeError || reconnecting">{{ homeError || 'Reconnecting to your room…' }}</span>
-      </p>
-    </section>
-  </main>
+        <AudioSettings v-if="homeSettingsOpen" ref="homeSettings" v-model="audioSettings"
+          @back="closeHomeSettings" @keydown.esc.prevent="closeHomeSettings" />
+        <div v-else class="menu-actions">
+          <button id="play" class="glass-button" type="button" :disabled="pending || reconnecting" @click="showRoomBrowser">Play</button>
+          <button v-if="!isGuest" ref="careerButton" class="glass-button" type="button" :disabled="pending || reconnecting"
+            @click="careerOpen = true">Career</button>
+          <button ref="homePerksButton" class="glass-button" type="button" :disabled="pending || reconnecting"
+            @click="openHomePerks">Perks &amp; Inventory</button>
+          <button ref="homeSettingsButton" class="glass-button" type="button" :disabled="pending || reconnecting"
+            @click="openHomeSettings">Settings</button>
+          <button class="glass-button" type="button" @click="emit('logout')">{{ isGuest ? 'Back to login' : 'Log out' }}</button>
+        </div>
+        <p class="menu-notice" role="status" aria-live="polite" aria-atomic="true">
+          <span v-if="homeError || reconnecting">{{ homeError || 'Reconnecting to your room…' }}</span>
+        </p>
+      </section>
+    </main>
+  </div>
   <dialog ref="joinDialog" class="join-dialog" aria-labelledby="join-code-label" @cancel.prevent="cancelJoin">
     <form class="join-form" @submit.prevent="joinWithCode">
       <label id="join-code-label" for="join-code">Invite Code</label>
@@ -453,6 +480,20 @@ body:has(.display-prompt[open]) { overflow: hidden; }
   background-position: center;
   background-size: cover;
   background-repeat: no-repeat;
+}
+
+.menu-shell { position: relative; }
+.menu-wallet {
+  position: absolute;
+  z-index: 2;
+  inset-block-start: max(8px, env(safe-area-inset-top));
+  inset-inline-end: max(12px, env(safe-area-inset-right));
+}
+.menu-with-wallet .room { padding-block-start: max(48px, clamp(20px, 5vw, 58px)); }
+.menu-with-wallet .room-browser { padding-block-start: 46px; }
+
+@media (max-width: 540px) {
+  .menu-with-wallet :is(.perks-screen, .career, .home-settings-open) { padding-block-start: 46px; }
 }
 
 .home {

@@ -13,7 +13,11 @@
             "main": "attack",
             "sub": "melee"
         },
-        "display_image": "assets/images/inventory/attack/fist.png"
+        "display_image": "assets/images/inventory/attack/fist.png",
+        "price": {
+            "currency": "ripc",
+            "value": null
+        }
     },
     "butterfly_knife": {
         "name": "Butterfly Knife",
@@ -31,7 +35,11 @@
             "main": "attack",
             "sub": "melee"
         },
-        "display_image": "assets/images/inventory/attack/butterfly_knife.png"
+        "display_image": "assets/images/inventory/attack/butterfly_knife.png",
+        "price": {
+            "currency": "ripc",
+            "value": 3000
+        }
     },
     "spiked_bat": {
         "name": "Spiked Bat",
@@ -49,7 +57,11 @@
             "main": "attack",
             "sub": "melee"
         },
-        "display_image": "assets/images/inventory/attack/spiked_bat.png"
+        "display_image": "assets/images/inventory/attack/spiked_bat.png",
+        "price": {
+            "currency": "ripc",
+            "value": 5000
+        }
     },
     "poisoned_blowgun": {
         "name": "Poisoned Blowgun",
@@ -60,7 +72,11 @@
             "main": "attack",
             "sub": "range"
         },
-        "display_image": "assets/images/inventory/attack/poisoned_blowgun.png"
+        "display_image": "assets/images/inventory/attack/poisoned_blowgun.png",
+        "price": {
+            "currency": "ripc",
+            "value": null
+        }
     },
     "pistol": {
         "name": "Pistol",
@@ -71,7 +87,11 @@
             "main": "attack",
             "sub": "range"
         },
-        "display_image": "assets/images/inventory/attack/pistol.png"
+        "display_image": "assets/images/inventory/attack/pistol.png",
+        "price": {
+            "currency": "ripc",
+            "value": 8500
+        }
     },
     "throwing_spear": {
         "name": "Throwing Spear",
@@ -82,7 +102,11 @@
             "main": "attack",
             "sub": "range"
         },
-        "display_image": "assets/images/inventory/attack/wooden_spear.png"
+        "display_image": "assets/images/inventory/attack/wooden_spear.png",
+        "price": {
+            "currency": "ripc",
+            "value": 2300
+        }
     },
     "smoke": {
         "name": "Smoke",
@@ -94,7 +118,11 @@
             "main": "utilities",
             "sub": "throwable"
         },
-        "display_image": "assets/images/inventory/utilities/smoke.png"
+        "display_image": "assets/images/inventory/utilities/smoke.png",
+        "price": {
+            "currency": "ripc",
+            "value": null
+        }
     },
     "tear_gas": {
         "name": "Tear Gas",
@@ -106,7 +134,11 @@
             "main": "utilities",
             "sub": "throwable"
         },
-        "display_image": "assets/images/inventory/utilities/tear_gas.png"
+        "display_image": "assets/images/inventory/utilities/tear_gas.png",
+        "price": {
+            "currency": "ripc",
+            "value": 1800
+        }
     },
     "flashbang": {
         "name": "Flashbang",
@@ -119,7 +151,11 @@
             "main": "utilities",
             "sub": "throwable"
         },
-        "display_image": "assets/images/inventory/utilities/flashbang.png"
+        "display_image": "assets/images/inventory/utilities/flashbang.png",
+        "price": {
+            "currency": "ripc",
+            "value": 2200
+        }
     },
     "rock": {
         "name": "Rock",
@@ -130,6 +166,10 @@
             "main": "utilities",
             "sub": "throwable"
         },
-        "display_image": "assets/images/inventory/utilities/rock.png"
+        "display_image": "assets/images/inventory/utilities/rock.png",
+        "price": {
+            "currency": "ripc",
+            "value": null
+        }
     }
 }

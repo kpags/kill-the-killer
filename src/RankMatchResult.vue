@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { rankAnimationMs, rankForElo } from '../shared/ranking.js'
 import RankProgress from './RankProgress.vue'
+import CurrencyAmounts from './CurrencyAmounts.vue'
 
 const props = defineProps({
   result: { type: Object, required: true },
@@ -21,8 +22,9 @@ let serverReceivedAt = performance.now()
 let frameId
 
 const saved = computed(() => props.result.startsAt != null)
-const complete = computed(() => !saved.value || clock.value >= props.result.startsAt + rankAnimationMs)
+const complete = computed(() => !props.result.ranked || !saved.value || clock.value >= props.result.startsAt + rankAnimationMs)
 const seconds = computed(() => Math.max(0, Math.ceil((props.result.endsAt - clock.value) / 1000)))
+const returnProgress = computed(() => Math.max(0, props.result.endsAt - clock.value))
 const displayedElo = computed(() => {
   const { before, after, startsAt } = props.result
   if (complete.value || reducedMotion.value) return after
@@ -43,13 +45,13 @@ function updateMotion(event) {
 
 watch(() => props.serverTime, () => { serverReceivedAt = performance.now() }, { flush: 'sync' })
 watch(saved, (ready) => {
-  if (ready && !complete.value && delta.value) {
+  if (ready && props.result.ranked && !complete.value && delta.value) {
     props.playSounds([{ kind: delta.value > 0 ? 'elo-gained' : 'elo-lost' }])
   }
 }, { immediate: true })
 watch(complete, async (ready) => {
   if (!ready) return
-  if (saved.value && rankForElo(props.result.before) !== rankForElo(props.result.after)) {
+  if (saved.value && props.result.ranked && rankForElo(props.result.before) !== rankForElo(props.result.after)) {
     props.playSounds([{ kind: delta.value > 0 ? 'rank-up' : 'rank-down' }])
   }
   await nextTick()
@@ -67,12 +69,15 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section ref="panel" class="rank-result" aria-label="Ranked result" tabindex="-1">
-    <template v-if="saved">
+  <section ref="panel" class="rank-result" :aria-label="result.ranked ? 'Ranked result' : 'Match result'" tabindex="-1">
+    <template v-if="saved && result.ranked">
       <RankProgress :elo="displayedElo" :animated="!complete" />
       <p class="rank-delta" :class="{ 'rank-loss': delta < 0 }" role="status">{{ deltaText }}</p>
     </template>
-    <p v-else role="status">Saving rank…</p>
+    <progress v-else-if="saved" class="match-return-progress" aria-label="Time until returning to Home"
+      :max="result.endsAt - result.startsAt" :value="returnProgress" />
+    <p v-else role="status">Saving match rewards…</p>
+    <CurrencyAmounts v-if="result.currency" class="match-currency" :amounts="result.currency" gains />
     <div v-if="complete" class="rank-exit">
       <button ref="exitButton" type="button" class="glass-button" :disabled="exiting || reconnecting" @click="emit('exit')">Exit</button>
       <p>{{ reconnecting ? 'Reconnecting…' : `Returning to Home in ${seconds}s` }}</p>
@@ -98,6 +103,8 @@ onUnmounted(() => {
 p { margin: 0; }
 .rank-delta { color: #a9e0ff; font-size: 1.3rem; font-weight: 800; }
 .rank-loss { color: #ffb4a8; }
+.match-return-progress { width: 100%; height: 12px; accent-color: #edba79; }
+.match-currency { justify-content: center; }
 .rank-exit { display: grid; justify-items: center; gap: 6px; font-size: 0.85rem; }
 .rank-exit button { width: min(100%, 10rem); min-height: 42px; }
 </style>

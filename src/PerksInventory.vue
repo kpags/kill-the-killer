@@ -1,10 +1,17 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { toast } from 'vue-sonner'
+import { currencyNames } from '../shared/economy.js'
 import { inventory, inventoryCategory, inventorySlotTypes } from '../shared/inventory.js'
 import { perkDescriptions } from '../shared/perks.js'
 import { inventoryIcon } from './inventoryArt.js'
 import { perkIcon, perkName } from './perkArt.js'
+import { currencyIcons } from './currencyArt.js'
 
+const props = defineProps({
+  unlockedItemIds: { type: Array, required: true },
+  purchaseItem: { type: Function, required: true },
+})
 const perkSlots = defineModel({ type: Array, required: true })
 const itemSlots = defineModel('items', { type: Array, required: true })
 const emit = defineEmits(['back'])
@@ -28,6 +35,9 @@ const tooltipPanel = ref(null)
 const firstVisible = ref(0)
 const visibleCount = ref(1)
 const dragOffset = ref(0)
+const purchasePending = ref(null)
+const purchaseFeedback = ref(null)
+let purchaseFeedbackId = 0
 let cardStep = 0
 let resizeObserver
 let touch
@@ -36,6 +46,7 @@ let suppressTap = false
 
 const perkNames = Object.keys(perkDescriptions)
 const inventoryIds = Object.keys(inventory)
+const unlockedItems = computed(() => new Set(props.unlockedItemIds))
 const inventoryLabels = ['Melee', 'Ranged', 'Utility 1', 'Utility 2']
 const inventoryType = computed(() => inventorySlotTypes[selectedSlot.value])
 const choices = computed(() => isInventory.value
@@ -53,6 +64,20 @@ function nameOf(id) {
 
 function imageOf(id) {
   return isInventory.value ? inventoryIcon(id) : perkIcon(id)
+}
+
+function priceOf(id) {
+  return isInventory.value ? inventory[id]?.price : null
+}
+
+function isLocked(id) {
+  return priceOf(id)?.value != null && !unlockedItems.value.has(id)
+}
+
+function choiceLabel(id) {
+  if (!isLocked(id)) return nameOf(id)
+  const { value, currency } = priceOf(id)
+  return `Buy ${nameOf(id)} for ${value} ${currencyNames[currency]}`
 }
 
 function itemDetails(id) {
@@ -106,6 +131,29 @@ function equip(id) {
     next[current] = id
   }
   slots.value = next
+}
+
+function showPurchaseFeedback(text, deduction = false) {
+  if (isInventory.value && carousel.value) {
+    purchaseFeedback.value = { id: ++purchaseFeedbackId, text, deduction }
+  }
+}
+
+async function selectChoice(id) {
+  if (!choices.value.includes(id)) return
+  if (!isLocked(id)) return equip(id)
+  if (purchasePending.value) return
+  purchasePending.value = id
+  tooltip.value = null
+  try {
+    const chargedAmount = await props.purchaseItem(id)
+    if (chargedAmount > 0) showPurchaseFeedback(`-${chargedAmount}`, true)
+  } catch (error) {
+    if (error.status === 409) showPurchaseFeedback('Not Enough Money')
+    else if (isInventory.value && carousel.value) toast.error(error.message)
+  } finally {
+    purchasePending.value = null
+  }
 }
 
 async function browse(direction, event) {
@@ -185,9 +233,9 @@ function endTouch(event) {
       suppressTap = true
       browse(dx < 0 ? 1 : -1)
     } else if (touch.card && !suppressTap && Math.hypot(dx, dy) <= 10) {
-      // A touch that finishes on a card can equip even when the browser suppresses its click after a swipe.
+      // Handle taps even when the browser suppresses its synthetic click.
       suppressTap = true
-      if (touch.swipeable) equip(touch.card.dataset.choice)
+      if (touch.swipeable) selectChoice(touch.card.dataset.choice)
       else selectSlot(Number(touch.card.dataset.slotIndex))
     }
   }
@@ -210,6 +258,8 @@ function observeCarousel() {
   resizeObserver.observe(carousel.value)
   if (carouselTrack.value.firstElementChild) resizeObserver.observe(carouselTrack.value.firstElementChild)
 }
+
+watch(isInventory, () => { purchaseFeedback.value = null })
 
 watch(choices, async () => {
   clearTimeout(holdTimer)
@@ -274,6 +324,12 @@ onUnmounted(() => {
       </div>
 
       <div class="perk-picker">
+        <div v-if="isInventory" class="inventory-purchase-feedback" role="status">
+          <span v-if="purchaseFeedback" :key="purchaseFeedback.id" class="inventory-purchase-message"
+            :class="{ 'is-deduction': purchaseFeedback.deduction }" @animationend.self="purchaseFeedback = null">
+            {{ purchaseFeedback.text }}
+          </span>
+        </div>
         <p class="perk-instructions">Choose a slot, then {{ isInventory ? 'an item' : 'a perk' }}. Choose it again to clear the slot.</p>
         <div ref="carousel" class="perk-carousel" role="group" :aria-label="isInventory ? 'Available items' : 'Available perks'"
           :style="{ '--visible-perks': visibleCount }"
@@ -288,13 +344,19 @@ onUnmounted(() => {
               <div ref="carouselTrack" class="perk-track" :class="{ 'is-dragging': dragOffset !== 0 }"
                 :style="{ '--perk-start': firstVisible, '--drag-offset': `${dragOffset}px` }">
                 <button v-for="(id, index) in choices" :key="id" type="button" class="glass-button perk-box perk-card"
-                  :class="{ 'is-selected': slots[selectedSlot] === id }" :aria-pressed="slots[selectedSlot] === id"
-                  :aria-label="nameOf(id)" :aria-description="isInventory ? inventory[id].effect : perkDescriptions[id]"
+                  :class="{ 'is-selected': slots[selectedSlot] === id, 'is-locked': isLocked(id) }"
+                  :aria-pressed="isLocked(id) ? undefined : slots[selectedSlot] === id"
+                  :aria-busy="purchasePending === id" :aria-label="choiceLabel(id)"
+                  :aria-description="isInventory ? inventory[id].effect : perkDescriptions[id]"
                   :inert="!isVisible(index)" :data-choice="id" :data-choice-index="index"
                   @pointerenter="mouseTooltip($event, id)" @pointerleave="tooltip = null" @focus="focusTooltip($event, id)"
-                  @blur="tooltip = null" @contextmenu.prevent @click="equip(id)">
+                  @blur="tooltip = null" @contextmenu.prevent @click="selectChoice(id)">
                   <img v-if="imageOf(id)" :src="imageOf(id)" alt="" draggable="false" />
                   <span v-else class="perk-art-fallback">{{ nameOf(id) }}</span>
+                  <span v-if="priceOf(id)?.value != null" class="inventory-price" aria-hidden="true">
+                    <img :src="currencyIcons[priceOf(id).currency]" alt="" draggable="false" />
+                    {{ priceOf(id).value.toLocaleString() }}
+                  </span>
                 </button>
               </div>
             </div>
@@ -457,7 +519,32 @@ onUnmounted(() => {
   text-align: center;
 }
 
-.perk-picker { min-width: 0; }
+.perk-picker { position: relative; min-width: 0; }
+.inventory-purchase-feedback {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: calc(100% + 4px);
+  z-index: 1;
+  text-align: center;
+  pointer-events: none;
+}
+.inventory-purchase-message {
+  --purchase-rise: -18px;
+  display: inline-block;
+  color: #fff;
+  -webkit-text-stroke: 3px #000;
+  paint-order: stroke fill;
+  font-size: clamp(1rem, 4vmin, 1.6rem);
+  font-weight: 900;
+  line-height: 1.1;
+  animation: inventory-purchase-float 0.5s ease-out both;
+}
+.inventory-purchase-message.is-deduction { color: #ff4747; -webkit-text-stroke: 0; }
+@keyframes inventory-purchase-float {
+  from { opacity: 1; transform: translateY(0); }
+  55% { opacity: 1; }
+  to { opacity: 0; transform: translateY(var(--purchase-rise)); }
+}
 .perk-instructions { margin: 0 0 7px; text-align: center; color: #ffe8d4; font-size: 0.78rem; }
 .perk-carousel {
   display: grid;
@@ -491,7 +578,28 @@ onUnmounted(() => {
 }
 
 .perk-track.is-dragging { transition: none; }
+.perk-card { position: relative; }
 .perk-card:focus-visible { outline-offset: -4px; }
+.perk-card > img { transition: filter 240ms ease; }
+.perk-card.is-locked > img { filter: brightness(0.34) grayscale(0.7); }
+.inventory-price {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  border-radius: inherit;
+  background: #08050475;
+  color: #ffe6bf;
+  font-size: clamp(0.68rem, 2.5vmin, 1rem);
+  font-weight: 800;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms ease;
+}
+.is-locked .inventory-price { opacity: 1; }
+.inventory-price img { width: clamp(14px, 4vmin, 28px); height: auto; }
 
 .perk-arrow {
   display: grid;
@@ -552,6 +660,7 @@ onUnmounted(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .perk-track { transition: none; }
+  .inventory-purchase-message { --purchase-rise: 0px; }
+  .perk-track, .perk-card > img, .inventory-price { transition: none; }
 }
 </style>

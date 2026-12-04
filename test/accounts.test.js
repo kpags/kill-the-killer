@@ -3,8 +3,9 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import test from 'node:test'
 import { createAuthServer } from '../backend/server.js'
+import { accountEconomy } from '../backend/accounts.js'
 import { hashToken, newToken } from '../backend/security.js'
-import { createAccountVerifier } from '../server/accountSession.js'
+import { createAccountVerifier, createMatchSettlement } from '../server/accountSession.js'
 
 const recoveryKeyPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/
 
@@ -122,6 +123,69 @@ test('guest passes expire after 24 hours without renewal', async (context) => {
   assert.notEqual((await fresh.json()).user.id, user.id)
 })
 
+test('guest rewards are private, credited once, and reset with the session', async (context) => {
+  const serviceToken = 'economy-test-token'
+  const { get, post, url } = await setup(context, { rankServiceToken: serviceToken })
+  const response = await post('guest', {})
+  const cookie = response.headers.get('set-cookie').split(';')[0]
+  const { user, economy } = await response.json()
+  assert.deepEqual(economy.wallet, { ripc: 500, kb: 5 })
+  assert.ok(economy.unlockedItemIds.includes('pistol'))
+  const match = {
+    matchId: randomUUID(), modeId: 'last_man_standing', roomType: 'chill', playerCount: 6,
+    players: [{ accountId: user.id, isGuest: true, rewardPlacement: 5, kills: 10 }],
+  }
+  await assert.rejects(createMatchSettlement(url, 'wrong-token')(match), { status: 403 })
+  const settle = createMatchSettlement(url, serviceToken)
+  const expected = { ranks: [], awards: [{ accountId: user.id, ripc: 93, kb: 5 }] }
+  assert.deepEqual(await settle(match), expected)
+  assert.deepEqual(await settle(match), expected)
+  assert.deepEqual((await (await get('/api/auth/session', cookie)).json()).economy.wallet, { ripc: 593, kb: 10 })
+  assert.equal((await post('purchase-item', { itemId: 'pistol' }, { cookie })).status, 403)
+  assert.equal((await post('logout', {}, { cookie })).status, 204)
+  assert.deepEqual(await settle(match), { ranks: [], awards: [] })
+  const fresh = await (await post('guest', {})).json()
+  assert.notEqual(fresh.user.id, user.id)
+  assert.deepEqual(fresh.economy.wallet, { ripc: 500, kb: 5 })
+})
+
+test('only a signed-in registered account can purchase an item at the catalog price', async (context) => {
+  const { accounts, get, post, url } = await setup(context)
+  const token = newToken()
+  const cookie = `ktk_session=${token}`
+  const session = { id: randomUUID(), username: 'Buyer', ripc: 2000, kb: 5,
+    purchased_items: [], expires_at: new Date(Date.now() + 60_000) }
+  accounts.sessions.set(hashToken(token), session)
+  accounts.purchaseItem = async (id, itemId, price) => {
+    assert.equal(id, session.id)
+    if (itemId === 'pistol') return null
+    assert.equal(itemId, 'tear_gas')
+    assert.deepEqual(price, { currency: 'ripc', value: 1800 })
+    if (session.purchased_items.includes(itemId)) return { economy: accountEconomy(session), chargedAmount: 0 }
+    session.ripc -= price.value
+    session.purchased_items.push(itemId)
+    return { economy: accountEconomy(session), chargedAmount: price.value }
+  }
+  assert.equal((await post('purchase-item', { itemId: 'tear_gas' })).status, 401)
+  assert.equal((await post('purchase-item', { itemId: 'tear_gas' }, { cookie, origin: 'https://invalid.example' })).status, 403)
+  assert.equal((await post('purchase-item', { itemId: '__proto__' }, { cookie })).status, 400)
+  const free = await (await post('purchase-item', { itemId: 'fist' }, { cookie })).json()
+  assert.equal(free.chargedAmount, 0)
+  assert.deepEqual(free.economy.wallet, { ripc: 2000, kb: 5 })
+  const insufficient = await post('purchase-item', { itemId: 'pistol' }, { cookie })
+  assert.equal(insufficient.status, 409)
+  assert.equal((await insufficient.json()).error, 'Not enough money')
+  const bought = await post('purchase-item', { itemId: 'tear_gas', currency: 'kb', price: 0 }, { cookie })
+  assert.equal(bought.status, 200)
+  const purchase = await bought.json()
+  assert.equal(purchase.chargedAmount, 1800)
+  assert.deepEqual(purchase.economy.wallet, { ripc: 200, kb: 5 })
+  const repeat = await (await post('purchase-item', { itemId: 'tear_gas' }, { cookie })).json()
+  assert.deepEqual(repeat, { economy: purchase.economy, chargedAmount: 0 })
+  assert.ok((await createAccountVerifier(url)(cookie)).unlockedItemIds.includes('tear_gas'))
+  assert.equal((await (await get('/api/auth/session', cookie)).json()).economy.wallet.ripc, 200)
+})
+
 test('Career reads the signed-in account and rank settlement requires a service credential', async (context) => {
   const { accounts, get, url } = await setup(context, { rankServiceToken: 'test-settlement-token' })
   const token = newToken()
@@ -184,12 +248,13 @@ test('account signup and login validate inputs and keep session credentials out 
   assert.equal((await post('login', { username: fields.username, password: 'Incorrect123' })).status, 401)
   const login = await post('login', { username: username.toLowerCase(), password: fields.password })
   assert.equal(login.status, 200)
-  assert.deepEqual(Object.keys(await login.json()).sort(), ['expiresAt', 'user'])
+  assert.deepEqual(Object.keys(await login.json()).sort(), ['economy', 'expiresAt', 'user'])
   const setCookie = login.headers.get('set-cookie')
   assert.match(setCookie, /HttpOnly; SameSite=Lax; Max-Age=604800; Secure/)
   const cookie = setCookie.split(';')[0]
   const session = await (await get('/api/auth/session', cookie)).json()
-  assert.deepEqual(Object.keys(session).sort(), ['expiresAt', 'user'])
+  assert.deepEqual(Object.keys(session).sort(), ['economy', 'expiresAt', 'user'])
+  assert.deepEqual(session.economy.wallet, { ripc: 500, kb: 5 })
   assert.deepEqual(session.user, { id: username.toLowerCase(), username })
   assert.ok(Date.parse(session.expiresAt) > Date.now())
   const storedSession = accounts.sessions.get(hashToken(cookie.slice('ktk_session='.length)))
@@ -264,7 +329,7 @@ test('accounts created before recovery keys receive one on their first successfu
     }
     const session = await get('/api/auth/session', login.headers.get('set-cookie').split(';')[0])
     assert.equal(session.status, 200)
-    assert.deepEqual(Object.keys(await session.json()).sort(), ['expiresAt', 'user'])
+    assert.deepEqual(Object.keys(await session.json()).sort(), ['economy', 'expiresAt', 'user'])
   }
   assert.equal(issued, 1)
 })

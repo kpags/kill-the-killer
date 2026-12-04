@@ -277,7 +277,7 @@ test('map load timeout returns a room below the minimum to the lobby', async (co
 test('Ranked stop votes enforce host authority, freeze actions and time, and resume on a tie', async (context) => {
   let game
   const connect = await setup(context, {
-    settleRankedMatch() { assert.fail('Stopping should skip Elo settlement.') },
+    settleMatch() { assert.fail('Stopping should skip match settlement.') },
     createGame(...args) {
       game = createParkSession(...args)
       return game
@@ -483,10 +483,13 @@ test('Ranked sends private saved results, restores them on reconnect, and closes
   const connect = await setup(context, {
     rankReturnMs: 500,
     logger: { error: (...details) => logs.push(details) },
-    async settleRankedMatch(match) {
+    async settleMatch(match) {
       attempts.push(match)
       if (attempts.length === 1) throw new Error('Temporary failure')
-      return match.players.map(({ accountId }) => ({ accountId, before: 690, after: accountId === 'Host' ? 710 : 683 }))
+      return {
+        ranks: match.players.map(({ accountId }) => ({ accountId, before: 690, after: accountId === 'Host' ? 710 : 683 })),
+        awards: match.players.map(({ accountId }) => ({ accountId, ripc: accountId === 'Host' ? 420 : 240, kb: 0 })),
+      }
     },
     createGame(players, random, modeId, startedAt) {
       const game = createParkSession(players, random, modeId, startedAt)
@@ -508,17 +511,46 @@ test('Ranked sends private saved results, restores them on reconnect, and closes
   assert.equal(winner.state.rankResult, undefined)
   const end = await host.waitFor(({ state }) => state?.rankResult?.after === 710, 4000)
   assert.equal(end.state.rankResult.before, 690)
+  assert.deepEqual(end.state.rankResult.currency, { ripc: 420, kb: 0 })
   assert.equal(attempts.length, 2)
   assert.equal(attempts[0].matchId, attempts[1].matchId)
   assert.equal(logs.length, 1)
   const guestEnd = await guest.waitFor(({ state }) => state?.rankResult?.after === 683, 4000)
   assert.equal(guestEnd.state.rankResult.endsAt, end.state.rankResult.endsAt)
+  assert.deepEqual(guestEnd.state.rankResult.currency, { ripc: 240, kb: 0 })
   const reconnected = await guest.reconnect()
   assert.equal((await reconnected.command('resume', { token: joined.token })).error, undefined)
   const resumed = await reconnected.waitFor(({ state }) => state?.rankResult)
   assert.deepEqual(resumed.state.rankResult, guestEnd.state.rankResult)
   assert.equal((await host.command('leave')).error, undefined)
   await reconnected.waitFor(({ type }) => type === 'room_closed', 3000)
+})
+
+test('Chill sanitizes locked loadouts, skips currency for early leavers and shows the winner their reward', { timeout: 8500 }, async (context) => {
+  const submitted = []
+  const connect = await setup(context, {
+    guestAccounts: ['Guest'], rankReturnMs: 400,
+    async settleMatch(match) {
+      submitted.push(match)
+      return { ranks: [], awards: [{ accountId: 'Host', ripc: 220, kb: 0 }] }
+    },
+  })
+  const [host, guest] = await Promise.all([connect('Host'), connect('Guest')])
+  const loadout = ['butterfly_knife', 'pistol', 'tear_gas', 'rock']
+  const created = await host.command('create', { inventory: loadout })
+  const joined = await guest.command('join', { code: created.room.code, inventory: loadout })
+  await ready(host, created.playerId)
+  await ready(guest, joined.playerId)
+  assert.equal((await host.command('start')).error, undefined)
+  const { state } = await host.waitFor(({ type }) => type === 'park')
+  assert.deepEqual(state.inventory, ['fist', 'poisoned_blowgun', 'smoke', 'rock'])
+  assert.deepEqual((await guest.waitFor(({ type }) => type === 'park')).state.inventory, loadout)
+  assert.equal((await guest.command('leave')).error, undefined)
+  const end = await host.waitFor(({ state }) => state?.rankResult?.currency, 4000)
+  assert.equal(end.state.rankResult.ranked, false)
+  assert.deepEqual(end.state.rankResult.currency, { ripc: 220, kb: 0 })
+  assert.equal(submitted.length, 1)
+  assert.deepEqual(submitted[0].players, [{ accountId: 'Host', isGuest: false, rewardPlacement: 1, kills: 0 }])
 })
 
 test('one server runs City and Park rooms independently and resumes City on reconnect', async (context) => {
