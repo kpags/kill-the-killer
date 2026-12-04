@@ -1,18 +1,19 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { rankAnimationMs } from '../shared/ranking.js'
+import { rankAnimationMs, rankForElo } from '../shared/ranking.js'
 import RankProgress from './RankProgress.vue'
 
 const props = defineProps({
   result: { type: Object, required: true },
   serverTime: { type: Number, required: true },
+  playSounds: { type: Function, required: true },
   reconnecting: Boolean,
   exiting: Boolean,
   error: String,
 })
 const emit = defineEmits(['exit'])
 const clock = ref(props.serverTime)
-const heading = ref(null)
+const panel = ref(null)
 const exitButton = ref(null)
 const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const reducedMotion = ref(motion.matches)
@@ -41,13 +42,21 @@ function updateMotion(event) {
 }
 
 watch(() => props.serverTime, () => { serverReceivedAt = performance.now() }, { flush: 'sync' })
+watch(saved, (ready) => {
+  if (ready && !complete.value && delta.value) {
+    props.playSounds([{ kind: delta.value > 0 ? 'elo-gained' : 'elo-lost' }])
+  }
+}, { immediate: true })
 watch(complete, async (ready) => {
   if (!ready) return
+  if (saved.value && rankForElo(props.result.before) !== rankForElo(props.result.after)) {
+    props.playSounds([{ kind: delta.value > 0 ? 'rank-up' : 'rank-down' }])
+  }
   await nextTick()
   exitButton.value?.focus({ preventScroll: true })
 })
 onMounted(() => {
-  heading.value?.focus({ preventScroll: true })
+  panel.value?.focus({ preventScroll: true })
   motion.addEventListener('change', updateMotion)
   frameId = requestAnimationFrame(updateClock)
 })
@@ -58,8 +67,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="rank-result" aria-labelledby="rank-result-title">
-    <h1 id="rank-result-title" ref="heading" tabindex="-1">Ranked Result</h1>
+  <section ref="panel" class="rank-result" aria-label="Ranked result" tabindex="-1">
     <template v-if="saved">
       <RankProgress :elo="displayedElo" :animated="!complete" />
       <p class="rank-delta" :class="{ 'rank-loss': delta < 0 }" role="status">{{ deltaText }}</p>
@@ -86,8 +94,8 @@ onUnmounted(() => {
   background: #101729f5;
   box-shadow: 0 18px 50px #05071280;
 }
-h1, p { margin: 0; }
-h1 { font-size: clamp(1.15rem, 5vmin, 1.65rem); }
+.rank-result:focus { outline: none; }
+p { margin: 0; }
 .rank-delta { color: #a9e0ff; font-size: 1.3rem; font-weight: 800; }
 .rank-loss { color: #ffb4a8; }
 .rank-exit { display: grid; justify-items: center; gap: 6px; font-size: 0.85rem; }

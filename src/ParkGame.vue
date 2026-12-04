@@ -1315,7 +1315,7 @@ defineExpose({ readState })
     </div>
     <div v-if="state?.result" class="park-winner">
       <RankMatchResult v-if="state.rankResult" :result="state.rankResult" :server-time="state.serverTime"
-        :reconnecting="reconnecting" :exiting="exiting" :error="pauseError" @exit="exitGame" />
+        :play-sounds="playSounds" :reconnecting="reconnecting" :exiting="exiting" :error="pauseError" @exit="exitGame" />
       <div v-else class="park-victory" role="status">
         <p class="park-victory-title">{{ singleWinner ? 'Winner:' : winners.length ? 'Winners:' : 'Draw' }}</p>
         <p v-if="singleWinner" class="park-victory-name">{{ singleWinner.name }}</p>

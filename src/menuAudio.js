@@ -70,6 +70,10 @@ const singleEffects = {
   'firing-finish': 'firing_range_activity/finish.mp3',
   'firing-shot': 'firing_range_activity/gun_shot.mp3',
   'firing-line-stop': 'firing_range_activity/line_stop.mp3',
+  'elo-gained': 'rank/elo_gained.mp3',
+  'elo-lost': 'rank/elo_lost.mp3',
+  'rank-down': 'rank/rank_down.mp3',
+  'rank-up': 'rank/rank_up.mp3',
 }
 for (const [kind, file] of Object.entries(singleEffects)) {
   combatTracks[kind] = [combatAssets[`../assets/sounds/in_game/${file}`]]

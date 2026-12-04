@@ -75,14 +75,14 @@ defineExpose({
   --tab-track: #1a1013dd;
   --tab-active: #694939;
   display: grid;
-  grid-template-rows: auto 1fr auto;
+  grid-template-rows: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
   justify-items: center;
   gap: clamp(14px, 4vmin, 32px);
   padding: clamp(16px, 5vmin, 44px);
   color: #fff7ed;
   text-align: center;
 }
-.career-header { width: min(100%, 35rem); }
+.career-header { width: min(100%, 35rem); align-self: start; }
 h1 { margin: 0 0 12px; font-size: clamp(1.35rem, 5vmin, 2.5rem); }
 .career-rank {
   display: grid;
@@ -104,7 +104,7 @@ h1 { margin: 0 0 12px; font-size: clamp(1.35rem, 5vmin, 2.5rem); }
   width: min(100%, clamp(84px, 29dvh, 232px));
   aspect-ratio: 1;
 }
-.career-back { width: min(100%, 12rem); }
+.career-back { width: min(100%, 12rem); align-self: end; }
 
 @media (max-height: 490px) {
   .career { gap: 8px; padding: 12px 16px; }

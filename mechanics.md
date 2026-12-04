@@ -141,7 +141,7 @@ Use the score `S` from the match's mode (`S_H` or `S_L`). Round the gain or loss
 New Elo = clamp(Current Elo + ΔElo, 1, 850)
 ```
 
-Ranked results show the account's saved Elo change after the winner sequence. The progress bar animates through any rank change. After the animation, choose **Exit** or wait 30 seconds to return to Home. Chill matches skip Elo calculation and return to Home after the winner sequence.
+Ranked results show the account's saved Elo change after the winner sequence. The progress bar starts with a gain or loss sound when Elo changes. A promotion or demotion plays its own sound when the animation finishes. An unchanged Elo result plays no rank sound. After the animation, choose **Exit** or wait 30 seconds to return to Home. Chill matches skip Elo calculation and return to Home after the winner sequence.
 
 ## Perks
 
@@ -355,6 +355,8 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - Combat stamina deductions remain pending.
 
 ## Change log
+
+- 2026-12-04 — Centered the Career rank display, added Elo and rank-change sounds, and removed the Ranked Result heading from the results popup.
 
 - 2026-12-03 — Refined the transparency and outlines on all eight rank animations and restored dark details in the models and props.
 
