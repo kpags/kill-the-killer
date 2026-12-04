@@ -27,7 +27,7 @@ const pick = (values, random) => values[Math.floor(random() * values.length)] ??
 const combatFeedLimit = 3
 const combatFeedMs = 10_000
 
-function addCombatFeed(game, kind, { name, color }, now, target) {
+function addCombatFeed(game, kind, { name, color }, now, target, limit = combatFeedLimit) {
   const entries = (game.combatFeed.get(kind) ?? []).filter(({ expiresAt }) => expiresAt > now)
   entries.push({
     id: ++game.combatFeedSequence,
@@ -36,7 +36,11 @@ function addCombatFeed(game, kind, { name, color }, now, target) {
     ...(target && { target: { name: target.name, color: target.color } }),
     expiresAt: now + combatFeedMs,
   })
-  game.combatFeed.set(kind, entries.slice(-combatFeedLimit))
+  game.combatFeed.set(kind, entries.slice(-limit))
+}
+
+export function announceStartupDisconnects(game, names, now) {
+  for (const name of names) addCombatFeed(game, 'startup-disconnect', { name }, now, undefined, names.length)
 }
 
 export function removeParkPlayer(game, playerId, now) {
@@ -45,7 +49,7 @@ export function removeParkPlayer(game, playerId, now) {
   recordRankedDeparture(game, player)
   game.players.delete(playerId)
   if (!player.isBot) addCombatFeed(game, 'player-left', player, now)
-  resolveParkDeparture(game, now)
+  if (!game.stopVote) resolveParkDeparture(game, now)
 }
 
 function addCombatFeedback(actor, kind, text, now, { points, subject = actor } = {}) {
@@ -228,6 +232,10 @@ function killModel(game, victim, { actor, attackerId = actor?.id, isTarget, kill
   if (isNpc || isTarget || vehicleDeath || busted) queueParkSound(game, victim.area, 'kill')
   if (busted && !victim.isBot) queueParkSound(game, victim.area, 'busted', victim.id)
   if (vehicleDeath) queueParkSound(game, victim.area, 'vehicle-death')
+  if (game.players.has(victim.id)) {
+    if (vehicleDeath) addCombatFeed(game, 'vehicle-death', { name: 'A car' }, now, victim)
+    else if (busted) addCombatFeed(game, 'police-bust', victim, now)
+  }
   if (isNpc || isTarget) {
     if (actor) actor.killFlashAt = now
     const attacker = { name: killerName, color: killerColor }

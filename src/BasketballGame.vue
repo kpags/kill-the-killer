@@ -7,6 +7,7 @@ const props = defineProps({
   shoot: { type: Function, required: true },
   playSounds: { type: Function, required: true },
   reconnecting: Boolean,
+  paused: Boolean,
 })
 const emit = defineEmits(['close'])
 const dialog = ref(null)
@@ -31,6 +32,19 @@ let flight = null
 let frameId
 let ctx
 let disposed = false
+let pausedAt
+
+watch(() => props.paused, (paused) => {
+  const now = performance.now()
+  if (paused) {
+    pausedAt = now
+    if (drag) resetBall()
+    cancelAnimationFrame(frameId)
+  } else if (flight) {
+    flight.startedAt += now - pausedAt
+    frameId = requestAnimationFrame(render)
+  }
+})
 
 watch(() => props.round.score, (score, previous) => {
   if (score > previous) celebrating.value = true
@@ -121,7 +135,7 @@ function pointerSample(event) {
 }
 
 function grab(event) {
-  if (event.button !== 0 || drag || flying.value || props.round.ballInFlight || props.reconnecting) return
+  if (event.button !== 0 || drag || flying.value || props.round.ballInFlight || props.reconnecting || props.paused) return
   const sample = pointerSample(event)
   if (Math.hypot(sample.x - ball.x, sample.y - ball.y) > ball.radius + 5) return
   canvas.value.setPointerCapture(event.pointerId)

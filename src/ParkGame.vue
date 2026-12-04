@@ -19,6 +19,8 @@ import BasketballGame from './BasketballGame.vue'
 import ControlGuide from './ControlGuide.vue'
 import FiringRangeGame from './FiringRangeGame.vue'
 import RankMatchResult from './RankMatchResult.vue'
+import RankedStopVote from './RankedStopVote.vue'
+import { mapName } from '../shared/lobbyRules.js'
 import { isBasketballSpot } from '../shared/basketball.js'
 import { isFiringRangeSpot } from '../shared/firingRange.js'
 import { isArtSpot } from '../shared/parkActivity.js'
@@ -35,6 +37,9 @@ const audioSettings = defineModel('audioSettings', { type: Object, required: tru
 const props = defineProps({
   state: Object,
   mapId: { type: String, default: 'park' },
+  loadingId: String,
+  ranked: Boolean,
+  host: Boolean,
   playerId: { type: String, required: true },
   reconnecting: Boolean,
   screenBlocked: Boolean,
@@ -45,6 +50,9 @@ const props = defineProps({
   getFireworksSceneTime: { type: Function, required: true },
 })
 
+const mapLabel = computed(() => mapName(props.mapId))
+const stopVote = computed(() => props.state?.stopVote)
+const exitLocked = computed(() => props.ranked && !props.host)
 const actionSlots = ['Phone', 'Talk', 'Dance', 'Scream', null, null]
 const inventorySlots = computed(() => (props.state?.inventory ?? matchInventoryIds).map((id) => [id, inventory[id]]))
 const playerNameColors = {
@@ -160,7 +168,7 @@ const playingActivity = computed(() => Boolean(props.state?.basketball || props.
   || props.state?.artRevision != null))
 const alive = computed(() => props.state?.life === 'alive')
 const blackout = computed(() => ['dying', 'respawning'].includes(props.state?.life))
-const canAct = computed(() => alive.value && !props.state?.matchEnded && !playingActivity.value && playerListOpen.value !== 'touch'
+const canAct = computed(() => alive.value && !stopVote.value && !props.state?.matchEnded && !playingActivity.value && playerListOpen.value !== 'touch'
   && !['combat', 'consume'].includes(props.state?.mode))
 const canEquip = computed(() => canAct.value && artReady.value && !props.screenBlocked && !props.reconnecting
   && !pauseScreen.value && !actionsOpen.value)
@@ -229,6 +237,12 @@ let heartbeatPhase = 0
 let lastHeartbeatFrame
 let lastDamageBeat
 let lastNotTargetFeedbackAt = -Infinity
+let pausedAt
+let pausedDuration = 0
+
+function sceneTime(now = performance.now()) {
+  return (pausedAt ?? now) - pausedDuration
+}
 
 function transmit() {
   const x = Number(pressed.has('KeyD')) - Number(pressed.has('KeyA'))
@@ -320,12 +334,12 @@ function releaseMovement() {
 function showGameplayNotice(text) {
   if (disposed) return
   clearTimeout(noticeTimeout)
-  gameplayNotice.value = { text, startedAt: performance.now() }
+  gameplayNotice.value = { text, startedAt: sceneTime() }
   noticeTimeout = setTimeout(() => { gameplayNotice.value = null }, gameplayFeedbackMs)
 }
 
 async function interact() {
-  if (pauseScreen.value || actionsOpen.value || activeCommand || props.reconnecting
+  if (pauseScreen.value || actionsOpen.value || stopVote.value || activeCommand || props.reconnecting
     || hideCooldown.value || (!prompt.value && !playingActivity.value)) return
   activeCommand = true
   release()
@@ -431,7 +445,7 @@ function attack(event) {
   }
   if ((!currentAttackRange.value && !useSkill) || props.state.smokeObscured) return
   pointer = pointAt(event)
-  const { attackId } = draw(props.state, performance.now(), props.playerId, {
+  const { attackId } = draw(props.state, sceneTime(), props.playerId, {
     pointer, pickAttack: true, attackRange: currentAttackRange.value, aimingKnife: useSkill,
   })
   if (attackId) performAttack(attackId, useSkill)
@@ -444,7 +458,7 @@ function attackClosest() {
 function stun(event) {
   if (event.button !== 2 || mobileLandscape.value || !canStun.value || activeCommand) return
   pointer = pointAt(event)
-  const { attackId } = draw(props.state, performance.now(), props.playerId, {
+  const { attackId } = draw(props.state, sceneTime(), props.playerId, {
     pointer, pickAttack: true, attackRange: currentStunRange.value,
   })
   if (attackId) performCombat('stun', { actorId: attackId })
@@ -519,7 +533,7 @@ function selectSpectatorArea(event) {
 
 async function watchArea(nextArea) {
   if (!props.state?.spectating || props.state.result || !mapAreas.value[nextArea] || nextArea === props.state.area
-    || activeCommand || pauseScreen.value || props.reconnecting) return
+    || activeCommand || pauseScreen.value || stopVote.value || props.reconnecting) return
   activeCommand = true
   try {
     await props.command('spectate_area', { area: nextArea })
@@ -537,7 +551,7 @@ async function toggleTouchScoreboard() {
     scoreboardButton.value?.focus({ preventScroll: true })
     return
   }
-  if (!props.state || props.state.matchEnded || props.reconnecting || pauseScreen.value
+  if (!props.state || props.state.matchEnded || props.reconnecting || pauseScreen.value || stopVote.value
     || actionsOpen.value || playingActivity.value) return
   clearHeldControls()
   playerListOpen.value = 'touch'
@@ -546,7 +560,7 @@ async function toggleTouchScoreboard() {
 }
 
 function keyDown(event) {
-  if (props.screenBlocked || props.state?.result || playingActivity.value) return
+  if (!props.state || props.loadingId || stopVote.value || props.screenBlocked || props.state.result || playingActivity.value) return
   if (event.code === 'KeyP' && !event.repeat) {
     event.preventDefault()
     openPause()
@@ -682,6 +696,33 @@ watch(canMove, (value) => { if (!value) releaseMovement() })
 watch(equippedItem, clearTouchAttack)
 watch(() => touchMelee.value && canAttack.value, (available) => { if (!available) clearTouchAttack() })
 watch(() => props.state?.matchEnded, (value) => { if (value) clearHeldControls() })
+watch(() => Boolean(stopVote.value), async (open) => {
+  if (open) {
+    pausedAt = performance.now()
+    if (pauseDialog.value?.open) pauseDialog.value.close()
+    pauseScreen.value = null
+    closeActions()
+    clearHeldControls()
+  } else if (pausedAt != null) {
+    pausedDuration += performance.now() - pausedAt
+    pausedAt = undefined
+    await nextTick()
+    if (!playingActivity.value && !props.state?.result) {
+      if (inspecting.value) focusPanel.value?.focus()
+      else refocus()
+    }
+  }
+}, { immediate: true })
+
+watch([artReady, loadError, () => props.loadingId, () => props.reconnecting],
+  async ([ready, error, loadingId, reconnecting]) => {
+    if (!loadingId || reconnecting || (!ready && !error)) return
+    try {
+      await props.command(error ? 'map_failed' : 'map_ready', { loadingId })
+    } catch {
+      // The room connection retries on disconnect and reports readiness again after resuming.
+    }
+  })
 watch(() => Boolean(props.state?.result), (showWinner) => {
   if (!showWinner) return
   if (pauseDialog.value?.open) pauseDialog.value.close()
@@ -690,7 +731,7 @@ watch(() => Boolean(props.state?.result), (showWinner) => {
 })
 
 async function openPause() {
-  if (pauseScreen.value || props.state?.result) return
+  if (!props.state || props.loadingId || stopVote.value || pauseScreen.value || props.state.result) return
   closeActions()
   pauseScreen.value = 'pause'
   pauseError.value = ''
@@ -746,6 +787,20 @@ async function exitGame() {
   }
 }
 
+async function exitFromPause() {
+  if (!props.ranked) return exitGame()
+  if (exitLocked.value || exiting.value || props.reconnecting) return
+  exiting.value = true
+  pauseError.value = ''
+  try {
+    await props.command('begin_stop_vote')
+  } catch (failure) {
+    pauseError.value = failure.message
+  } finally {
+    exiting.value = false
+  }
+}
+
 function updateThreatEffects(now, serverNow, self, notTargetFeedbackAt) {
   const sounds = []
   const interval = props.reconnecting ? null : props.state.heartbeatIntervalMs
@@ -778,8 +833,9 @@ function updateThreatEffects(now, serverNow, self, notTargetFeedbackAt) {
   if (sounds.length) props.playSounds(sounds)
 }
 
-function render(now) {
-  if (props.state) {
+function render(frameTime) {
+  if (props.state && !stopVote.value) {
+    const now = sceneTime(frameTime)
     const label = overheadPrompt.value
     const canPoint = canAttack.value && (!touchMelee.value || knifeSkillArmed.value)
       || canStun.value && !mobileLandscape.value
@@ -883,8 +939,10 @@ onMounted(async () => {
     draw = createParkRenderer(canvas.value, art, props.getFireworksSceneTime, mapAreas.value)
     artReady.value = true
     frameId = requestAnimationFrame(render)
-  } catch {
-    if (!disposed) loadError.value = 'Park artwork could not load.'
+  } catch (error) {
+    if (disposed) return
+    console.warn(`Could not prepare ${mapLabel.value} gameplay artwork.`, error)
+    loadError.value = `${mapLabel.value} artwork could not load.`
   }
 })
 
@@ -904,7 +962,7 @@ onUnmounted(() => {
 
 function readState() {
   return {
-    screen: 'park',
+    screen: props.loadingId ? 'loading' : 'park',
     playerId: props.playerId,
     mapId: props.mapId,
     area: area.value?.id ?? null,
@@ -916,6 +974,8 @@ function readState() {
     overtimeRound: props.state?.overtimeRound,
     playerList: playerListOpen.value ? props.state?.playerList ?? [] : null,
     combatFeedback: props.state?.combatFeedback,
+    combatFeed: props.state?.combatFeed,
+    stopVote: stopVote.value,
     crowdReacting: props.state?.crowdReacting ?? false,
     penaltyActive: penaltyActive.value,
     penaltyStrength: penaltyStrength.value,
@@ -979,7 +1039,7 @@ defineExpose({ readState })
 <template>
   <main class="park-game" :class="{ 'park-penalized': penaltyStrength > 0, 'park-pov-stunned': stunnedView }"
     :style="{ '--penalty-grayscale': penaltyStrength }" @contextmenu="preventContextMenu">
-    <header class="park-hud">
+    <header v-if="state && !loadingId" class="park-hud">
       <div class="park-profile">
         <div class="park-profile-track" role="meter" aria-labelledby="park-profile-label"
           aria-valuemin="0" :aria-valuemax="maxProfile" :aria-valuenow="profile" :aria-valuetext="profileLabel">
@@ -991,7 +1051,7 @@ defineExpose({ readState })
         <span v-if="state?.score != null">Score {{ state.score }}</span>
       </div>
       <div class="park-area-heading">
-        <h1>{{ area?.name ?? 'Park' }}</h1>
+        <h1>{{ area?.name ?? mapLabel }}</h1>
         <div v-if="matchClock" class="park-match-clock" role="timer">
           <span v-if="state.overtimeRound" class="park-overtime">Overtime {{ state.overtimeRound }}</span>
           <span>{{ matchClock }}</span>
@@ -1057,7 +1117,7 @@ defineExpose({ readState })
           </filter>
         </defs>
       </svg>
-      <canvas ref="canvas" tabindex="0" :aria-label="'Park · ' + (area?.name ?? 'loading')"
+      <canvas ref="canvas" tabindex="0" :aria-label="mapLabel + ' · ' + (area?.name ?? 'loading')"
         @pointermove="hover" @pointerleave="clearHover" @pointercancel="clearHover" @click="attack" @contextmenu.prevent="stun" />
       <div v-if="intimidated" class="park-intimidation">
         <strong class="park-intimidation-message" role="status">Intimidated</strong>
@@ -1079,6 +1139,8 @@ defineExpose({ readState })
             <li v-for="entry in state?.combatFeed" :key="entry.id" :class="{ 'park-player-left': entry.kind === 'player-left' }">
               <span :style="{ color: playerNameColors[entry.actor.color] }">{{ entry.actor.name }}</span>
               <template v-if="entry.kind === 'player-left'"> leaves the game</template>
+              <template v-else-if="entry.kind === 'startup-disconnect'"> disconnects</template>
+              <template v-else-if="entry.kind === 'police-bust'"> is busted</template>
               <template v-else>
                 {{ entry.kind === 'killer-stun' ? ' stunned ' : ' killed ' }}
                 <span v-if="entry.target" :style="{ color: playerNameColors[entry.target.color] }">{{ entry.target.name }}</span>
@@ -1087,8 +1149,8 @@ defineExpose({ readState })
             </li>
           </ul>
         </aside>
-        <p v-if="loadError || reconnecting || !state || !artReady" class="park-notice" role="status">
-          {{ loadError || (reconnecting ? 'Reconnecting…' : 'Loading Park…') }}
+        <p v-if="loadError || reconnecting || loadingId || !state || !artReady" class="park-notice" role="status">
+          {{ loadError || (reconnecting ? 'Reconnecting…' : `Loading ${mapLabel}`) }}
         </p>
         <div v-if="penaltyActive && !wanted" class="park-penalty-status" role="status">
           <p class="park-penalty-title">IN PENALTY</p>
@@ -1117,14 +1179,14 @@ defineExpose({ readState })
         <strong role="status">{{ lifecycleNotice }}</strong>
         <label v-if="state.spectating" for="spectator-area">Watch area</label>
         <select v-if="state.spectating" id="spectator-area" :value="state.area" aria-keyshortcuts="ArrowLeft ArrowRight"
-          :disabled="reconnecting || Boolean(pauseScreen)" @change="selectSpectatorArea">
+          :disabled="reconnecting || Boolean(pauseScreen) || Boolean(stopVote)" @change="selectSpectatorArea">
           <option v-for="(place, index) in mapAreas" :key="place.id" :value="index">{{ place.name }}</option>
         </select>
         <span v-if="state.spectating && gameplayNotice" role="status">{{ gameplayNotice.text }}</span>
       </section>
     </div>
 
-    <footer class="park-controls">
+    <footer v-if="state && !loadingId" class="park-controls">
       <div class="park-joystick" role="group" aria-label="Movement joystick" :aria-disabled="movementBlocked"
         @pointerdown.prevent="startJoystick" @pointermove="moveJoystick" @pointerup="releaseJoystick"
         @pointercancel="releaseJoystick" @lostpointercapture="releaseJoystick">
@@ -1271,9 +1333,9 @@ defineExpose({ readState })
     </dialog>
 
     <BasketballGame v-if="state?.basketball && !pauseScreen" :round="state.basketball" :shoot="shootBasketball"
-      :play-sounds="playSounds" :reconnecting="reconnecting" @close="interact" />
+      :play-sounds="playSounds" :reconnecting="reconnecting" :paused="Boolean(stopVote)" @close="interact" />
     <FiringRangeGame v-if="state?.firingRange && !pauseScreen" :round="state.firingRange" :server-time="state.serverTime"
-      :lock-aim="lockFiringRange" :play-sounds="playSounds" :reconnecting="reconnecting" @close="interact" />
+      :lock-aim="lockFiringRange" :play-sounds="playSounds" :reconnecting="reconnecting" :paused="Boolean(stopVote)" @close="interact" />
     <ArtPainting v-if="state?.artRevision != null && !pauseScreen" :revision="state.artRevision"
       :command="command" :reconnecting="reconnecting" @close="interact" />
     <dialog ref="pauseDialog" class="park-pause-dialog"
@@ -1293,10 +1355,18 @@ defineExpose({ readState })
           @click="openPauseSettings">Settings</button>
         <button ref="controlsButton" type="button" class="glass-button park-button park-controls-button"
           :disabled="exiting" @click="openPauseControls">Controls</button>
-        <button type="button" class="glass-button park-button" :disabled="exiting || reconnecting" @click="exitGame">Exit</button>
+        <span v-if="exitLocked" class="park-exit-locked" tabindex="0" aria-label="Exit unavailable"
+          aria-describedby="park-exit-tooltip">
+          <button type="button" class="glass-button park-button" disabled>Exit</button>
+          <span id="park-exit-tooltip" role="tooltip">Only host can initiate</span>
+        </span>
+        <button v-else type="button" class="glass-button park-button" :disabled="exiting || reconnecting"
+          @click="exitFromPause">Exit</button>
         <p v-if="pauseError || reconnecting" class="park-pause-status" role="status">{{ pauseError || 'Reconnecting…' }}</p>
       </section>
     </dialog>
+
+    <RankedStopVote v-if="stopVote" :key="stopVote.id" :vote="stopVote" :command="command" :reconnecting="reconnecting" />
 
     <div v-if="state?.activePerks?.includes('gluttony') && !reconnecting" class="park-rage-edge" aria-hidden="true"></div>
     <div v-if="heartbeatOpacity > 0" class="park-heartbeat-edge" :style="{ opacity: heartbeatOpacity }" aria-hidden="true"></div>
@@ -2348,6 +2418,29 @@ defineExpose({ readState })
   background: #382820f2;
   box-shadow: inset 0 1px 0 #fff4e459;
 }
+
+.park-exit-locked {
+  position: relative;
+  display: grid;
+  border-radius: 12px;
+}
+
+.park-exit-locked button { pointer-events: none; }
+
+.park-exit-locked [role="tooltip"] {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% + 6px);
+  justify-self: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: #18121c;
+  color: #fff4e4;
+  white-space: nowrap;
+  visibility: hidden;
+}
+
+.park-exit-locked:is(:hover, :focus-visible) [role="tooltip"] { visibility: visible; }
 
 .park-pause-menu h2 {
   margin: 0 0 4px;

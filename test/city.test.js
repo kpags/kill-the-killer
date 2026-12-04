@@ -354,6 +354,9 @@ test('City traffic hits inside its tire footprint, plays directional bump deaths
       [['kill', undefined], ['vehicle-death', undefined]])
     assert.ok(deathSounds.every(({ variant }) => variant >= 0 && variant < 1))
     assert.equal(parkView(game, 'guest', now).victimCue, undefined)
+    assert.deepEqual(parkView(game, 'guest', now).combatFeed.map(({ kind, actor, target }) => ({ kind, actor, target })), [
+      { kind: 'vehicle-death', actor: { name: 'A car', color: undefined }, target: { name: host.name, color: host.color } },
+    ])
     assert.equal(parkView(game, 'guest', now).actors.find(({ id }) => id === host.id).pose, pose)
     if (mode === 'last_man_standing') assert.equal(game.targets.get(guest.id), host.id)
 

@@ -97,16 +97,17 @@ function takeNextTrack(playlist) {
 }
 
 export function useGameAudio(settings, menuActive, park) {
+  const stoppedForVote = computed(() => Boolean(park.value?.stopVote))
   const parkArea = computed(() => menuActive.value ? null : areasFor(park.value?.mapId)[park.value?.area])
   const inCity = computed(() => park.value?.mapId === 'city')
   const wanted = computed(() => !menuActive.value && inCity.value && !park.value.matchEnded && park.value.wantedSeconds > 0)
   const winnerVisible = computed(() => !menuActive.value && Boolean(park.value?.result))
   const affectedCloud = computed(() => {
-    if (menuActive.value || park.value?.matchEnded) return
+    if (menuActive.value || stoppedForVote.value || park.value?.matchEnded) return
     if (park.value?.tearGasAffected) return tearGasItem
     if (park.value?.smokeObscured && park.value.smokeItem !== tearGasItem) return smokeItem
   })
-  const ambienceSilenced = computed(() => winnerVisible.value
+  const ambienceSilenced = computed(() => winnerVisible.value || stoppedForVote.value
     || (!inCity.value && Boolean(park.value?.penaltyUntil || park.value?.crowdReacting)))
   const click = new Audio(clickUrl)
   const hover = new Audio(hoverUrl)
@@ -329,7 +330,7 @@ export function useGameAudio(settings, menuActive, park) {
 
   function syncPenaltySounds() {
     if (!activated) return
-    const state = menuActive.value ? null : park.value
+    const state = menuActive.value || stoppedForVote.value ? null : park.value
     const sounds = state?.penaltySounds ?? []
     for (const id of penaltyEffects.keys()) {
       if (!sounds.some((sound) => sound.id === id)) stopPenaltySound(id)
@@ -353,7 +354,7 @@ export function useGameAudio(settings, menuActive, park) {
 
   function syncSiren() {
     if (!activated) return
-    if (wanted.value) {
+    if (wanted.value && !stoppedForVote.value) {
       if (siren.paused) siren.play().catch(() => {})
     } else {
       siren.pause()
@@ -362,7 +363,7 @@ export function useGameAudio(settings, menuActive, park) {
   }
 
   function playCombatSounds(sounds) {
-    if (!activated || menuActive.value || !settings.value.sfx) return
+    if (!activated || menuActive.value || stoppedForVote.value || !settings.value.sfx) return
     const effects = sounds.map(({ kind, variant = 0, maxDurationMs }) => ({ url: trackFor(kind, variant), maxDurationMs }))
       .filter(({ url }) => url)
     if (context) {
@@ -456,7 +457,8 @@ export function useGameAudio(settings, menuActive, park) {
   watch([menuActive, parkArea, winnerVisible], syncPlaylist, { immediate: true, flush: 'sync' })
   watch([menuActive, park], syncPenaltySounds, { flush: 'sync' })
   watch(affectedCloud, syncCloudSound, { flush: 'sync' })
-  watch(wanted, syncSiren, { flush: 'sync' })
+  watch([wanted, stoppedForVote], syncSiren, { flush: 'sync' })
+  watch(stoppedForVote, (paused) => { if (paused) stopCombatSounds() }, { flush: 'sync' })
   watch([parkArea, ambienceSilenced], syncAmbience, { flush: 'sync' })
 
   onMounted(() => {

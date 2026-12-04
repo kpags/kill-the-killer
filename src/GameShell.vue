@@ -298,11 +298,15 @@ onUnmounted(() => {
 
 <template>
   <ParkGame
-    v-if="room?.phase === 'park'"
+    v-if="room?.phase === 'loading' || room?.phase === 'park'"
+    :key="room.loadingId"
     ref="game"
     v-model:audio-settings="audioSettings"
     :state="park"
     :map-id="room.selectedMapId"
+    :loading-id="room.phase === 'loading' ? room.loadingId : undefined"
+    :ranked="room.roomType === 'ranked'"
+    :host="room.hostId === playerId"
     :player-id="playerId"
     :reconnecting="reconnecting"
     :screen-blocked="Boolean(displayPrompt)"

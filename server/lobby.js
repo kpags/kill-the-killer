@@ -7,13 +7,14 @@ import { playableMapIds } from '../shared/park.js'
 import { winnerDisplayMs } from '../shared/combat.js'
 import { createParkSession, interactInPark, lockFiringRangeInPark, parkView, playParkAction, setParkInput,
   shootBasketballInPark, stepPark, stopParkInput } from './parkSession.js'
-import { advanceParkCombat, attackInPark, equipParkItem, removeParkPlayer, spectateInPark, startParkItemSkill,
+import { advanceParkCombat, announceStartupDisconnects, attackInPark, equipParkItem, removeParkPlayer, spectateInPark, startParkItemSkill,
   stopParkItemSkill, stunInPark } from './parkCombat.js'
 import { useSmokeInPark, useUtilityInPark } from './parkSmoke.js'
 import { normalizeInventorySlots } from '../shared/inventory.js'
 import { normalizePerkSlots } from '../shared/perks.js'
 import { readParkArt, uploadParkArt } from './parkArt.js'
 import { rankedMatchResults, trackRankedMatch } from './parkRanking.js'
+import { resolveParkDeparture } from './parkMatch.js'
 
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
 const modeIds = Object.keys(JSON.parse(readFileSync(new URL('../data/game_modes.json', import.meta.url), 'utf8')))
@@ -39,6 +40,8 @@ export function createLobbyServer({
   rankReturnMs = rankExitMs,
   logger = console,
   authRefreshMs = 30_000,
+  mapLoadTimeoutMs = 60_000,
+  stopVoteMs = 15_000,
 } = {}) {
   const rooms = new Map()
   const sessions = new Map()
@@ -82,7 +85,9 @@ export function createLobbyServer({
       roomType: room.roomType,
       selectedModeId: room.selectedModeId,
       selectedMapId: room.selectedMapId,
-      phase: room.game ? 'park' : 'lobby',
+      phase: room.game ? 'park' : room.loading ? 'loading' : 'lobby',
+      loadingId: room.loading?.id ?? room.game?.loadingId,
+      startError: room.startError,
       slots: room.slots.map((player) => player && ({
         id: player.id,
         name: player.name,
@@ -95,7 +100,7 @@ export function createLobbyServer({
   }
 
   function publicHost(room) {
-    if (!room?.isPublic || room.game) return null
+    if (!room?.isPublic || room.game || room.loading) return null
     return room.slots.find((player) => player?.id === room.hostId && player.socket?.readyState === WebSocket.OPEN)
   }
 
@@ -114,8 +119,12 @@ export function createLobbyServer({
     for (const player of room.slots) send(player?.socket, message)
   }
 
+  function matchTime(game, wallTime = performance.now()) {
+    return (game?.stopVote?.startedAt ?? wallTime) - (game?.pausedMs ?? 0)
+  }
+
   function updateMatchDeadline(game, now) {
-    if (game && !game.result && now >= game.matchEndsAt) advanceParkCombat(game, now)
+    if (game && !game.stopVote && !game.result && now >= game.matchEndsAt) advanceParkCombat(game, now)
   }
 
   function settleGameRank(game) {
@@ -130,7 +139,7 @@ export function createLobbyServer({
       try {
         const results = await settleRankedMatch(match)
         settlement.results = new Map(results.map(({ accountId, before, after }) => [accountId, { before, after }]))
-        settlement.readyAt = performance.now()
+        settlement.readyAt = matchTime(game)
       } catch (error) {
         logger.error('Could not settle ranked match.', { matchId: match.matchId, status: error.status, attempts: settlement.attempts })
         if (closing || (error.status >= 400 && error.status < 500 && error.status !== 429)
@@ -156,7 +165,8 @@ export function createLobbyServer({
     return { ...settlement.results.get(player.accountId), startsAt, endsAt: startsAt + rankAnimationMs + rankReturnMs }
   }
 
-  function broadcastPark(room, now = performance.now()) {
+  function broadcastPark(room, wallTime = performance.now()) {
+    const now = matchTime(room.game, wallTime)
     updateMatchDeadline(room.game, now)
     if (room.game.result) settleGameRank(room.game)
     if (room.game.result && now >= room.game.resultAt) {
@@ -173,6 +183,11 @@ export function createLobbyServer({
     for (const player of room.slots) {
       if (player?.socket && player.socket.bufferedAmount < 32_768) {
         const state = parkView(room.game, player.id, now)
+        const vote = room.game.stopVote
+        if (vote) {
+          state.stopVote = { id: vote.id, stop: vote.stop, continue: vote.continue, choice: vote.ballots.get(player.id),
+            remainingMs: Math.max(0, vote.endsAt - wallTime) }
+        }
         state.rankResult = rankResultView(room.game, player, now)
         const sounds = room.game.soundEvents.get(state.area)
           ?.filter(({ listenerId }) => !listenerId || listenerId === player.id)
@@ -200,28 +215,97 @@ export function createLobbyServer({
     }
   }
 
+  function transferHost(room) {
+    if (room.slots.some((member) => member?.id === room.hostId)) return true
+    const humans = room.slots.filter((member) => member && !member.isBot)
+    const nextHost = humans.find((member) => member.socket?.readyState === WebSocket.OPEN) ?? humans[0]
+    if (!nextHost) return false
+    room.hostId = nextHost.id
+    return true
+  }
+
+  function finishLoading(room, wallTime) {
+    const players = room.slots.filter(Boolean)
+    if (players.length < 2) {
+      room.loading = null
+      room.startError = 'Too few players remain to start. Invite another player and try again.'
+    } else if (players.every((player) => player.isBot
+      || (player.socket?.readyState === WebSocket.OPEN && room.loading.ready.has(player.id)))) {
+      const loading = room.loading
+      room.game = createGame(players, Math.random, room.selectedModeId, wallTime, room.selectedMapId)
+      room.game.loadingId = loading.id
+      room.game.lastStepAt = wallTime
+      if (room.roomType === 'ranked') trackRankedMatch(room.game, randomUUID(), players)
+      announceStartupDisconnects(room.game, loading.departures, wallTime)
+      room.loading = null
+    }
+    broadcast(room)
+    if (room.game) broadcastPark(room, wallTime)
+  }
+
+  function removeLoadingPlayers(room, players, reason, wallTime) {
+    for (const player of players) {
+      room.loading.departures.push(player.name)
+      room.loading.ready.delete(player.id)
+      room.slots[room.slots.indexOf(player)] = null
+      send(player.socket, { type: 'room_closed', reason })
+      detach(player)
+    }
+    if (transferHost(room)) finishLoading(room, wallTime)
+    else closeRoom(room)
+  }
+
+  function expireLoading(room, wallTime) {
+    if (wallTime < room.loading.expiresAt) return false
+    const unready = room.slots.filter((player) => player && !player.isBot
+      && (player.socket?.readyState !== WebSocket.OPEN || !room.loading.ready.has(player.id)))
+    removeLoadingPlayers(room, unready, 'The map took too long to load.', wallTime)
+    return true
+  }
+
+  function updateStopVote(room, wallTime) {
+    const game = room.game
+    const vote = game.stopVote
+    if (!vote) return true
+    vote.stop = 0
+    vote.continue = 0
+    for (const choice of vote.ballots.values()) vote[choice]++
+    const humans = room.slots.filter((player) => player && !player.isBot)
+    if (wallTime < vote.endsAt && vote.ballots.size < humans.length) return true
+    if (vote.stop > vote.continue) {
+      closeRoom(room, 'The match was stopped by vote.')
+      return false
+    }
+    game.pausedMs = (game.pausedMs ?? 0) + wallTime - vote.startedAt
+    game.stopVote = null
+    if (vote.departed) resolveParkDeparture(game, matchTime(game, wallTime))
+    return true
+  }
+
   function removePlayer(player) {
     const room = player.room
     const index = room.slots.indexOf(player)
     if (index < 0) return
+    const wallTime = performance.now()
+    if (room.loading) return removeLoadingPlayers(room, [player], 'You left while the map was loading.', wallTime)
     const wasHost = player.id === room.hostId
     if (wasHost && !room.game) return closeRoom(room, 'The host left the room.', player)
 
-    const now = performance.now()
+    const now = matchTime(room.game, wallTime)
     updateMatchDeadline(room.game, now)
     if (room.game?.result) settleGameRank(room.game)
     room.slots[index] = null
     if (room.game) removeParkPlayer(room.game, player.id, now)
     if (room.game?.result) settleGameRank(room.game)
     detach(player)
-    if (wasHost) {
-      const humans = room.slots.filter((member) => member && !member.isBot)
-      const nextHost = humans.find((member) => member.socket) ?? humans[0]
-      if (!nextHost) return closeRoom(room)
-      room.hostId = nextHost.id
+    if (wasHost && !transferHost(room)) return closeRoom(room)
+    if (room.game?.stopVote) {
+      room.game.stopVote.ballots.delete(player.id)
+      room.game.stopVote.departed = true
+      if (!updateStopVote(room, wallTime)) return
     }
     broadcast(room)
-    if (room.game) broadcastPark(room, now)
+    if (room.game) broadcastPark(room, wallTime)
   }
 
   function addHuman(socket, room, index, { perks, inventory }) {
@@ -271,10 +355,13 @@ export function createLobbyServer({
         const member = sessions.get(message.token)
         if (member?.accountId !== socket.account.id) return reject('Your room session has ended.', 'SESSION_ENDED')
         clearTimeout(member.expiry)
+        member.room.loading?.ready.delete(member.id)
         const previousSocket = member.socket
         if (previousSocket) {
           stopParkInput(member.room.game?.players.get(member.id))
-          if (member.room.game) stopParkItemSkill(member.room.game, member.id, performance.now())
+          if (member.room.game && !member.room.game.stopVote) {
+            stopParkItemSkill(member.room.game, member.id, matchTime(member.room.game))
+          }
           previousSocket.player = null
           send(previousSocket, { type: 'room_closed', reason: 'This room session was opened in another tab.' })
           previousSocket.close()
@@ -317,6 +404,7 @@ export function createLobbyServer({
       }
       if (!room) return reject('Room not found or already closed.')
       if (room.game) return reject('The room has already started playing.')
+      if (room.loading) return reject('The room is loading the map.')
       if (room.roomType === 'ranked' && room.slots.some((member) => member?.accountId === socket.account.id)) {
         return reject('Your account is already in this Ranked room.')
       }
@@ -328,13 +416,55 @@ export function createLobbyServer({
     if (!player) return reject('You are not in a room.', 'SESSION_ENDED')
     const room = player.room
     const isHost = room.hostId === player.id
+    const wallTime = performance.now()
+    const now = matchTime(room.game, wallTime)
+    updateMatchDeadline(room.game, now)
+    if (type === 'map_ready' || type === 'map_failed') {
+      result()
+      if (!room.loading || message.loadingId !== room.loading.id) return
+      if (expireLoading(room, wallTime)) return
+      if (type === 'map_failed') {
+        removeLoadingPlayers(room, [player], 'The map could not load.', wallTime)
+      } else if (!room.loading.ready.has(player.id)) {
+        room.loading.ready.add(player.id)
+        finishLoading(room, wallTime)
+      }
+      return
+    }
     if (type === 'leave') {
+      if (room.roomType === 'ranked' && room.game && !room.game.result) {
+        return reject(isHost ? 'Start a vote to stop the match.' : 'Only host can initiate')
+      }
       removePlayer(player)
       return result()
     }
+    if (room.loading) return reject('The room is loading the map.')
     if (room.game) {
-      const now = performance.now()
-      updateMatchDeadline(room.game, now)
+      const game = room.game
+      if (type === 'begin_stop_vote') {
+        if (room.roomType !== 'ranked' || game.result) return reject('A stop vote is unavailable.')
+        if (!isHost) return reject('Only host can initiate')
+        if (game.stopVote) return reject('A stop vote is already open.')
+        for (const actor of game.players.values()) {
+          stopParkInput(actor)
+          stopParkItemSkill(game, actor.id, now)
+        }
+        game.stopVote = { id: randomUUID(), startedAt: wallTime, endsAt: wallTime + stopVoteMs,
+          ballots: new Map([[player.id, 'stop']]), stop: 1, continue: 0 }
+        result()
+        if (updateStopVote(room, wallTime)) broadcastPark(room, wallTime)
+        return
+      }
+      if (type === 'cast_stop_vote') {
+        const vote = game.stopVote
+        if (!vote || vote.id !== message.voteId || wallTime >= vote.endsAt) return reject('This vote has closed.')
+        if (message.choice !== 'stop' && message.choice !== 'continue') return reject('Choose Stop or Continue.')
+        vote.ballots.set(player.id, message.choice)
+        result()
+        if (updateStopVote(room, wallTime)) broadcastPark(room, wallTime)
+        return
+      }
+      if (game.stopVote) return reject('The match is paused for a vote.')
       if (type === 'gallery_art' || type === 'upload_art') {
         const actor = room.game.players.get(player.id)
         if (type === 'upload_art') return result(uploadParkArt(room.game, actor, message, now))
@@ -379,10 +509,9 @@ export function createLobbyServer({
             return reject('Ranked requires a different account for each player.')
           }
         }
-        room.game = createGame(players, Math.random, room.selectedModeId, performance.now(), room.selectedMapId)
-        if (room.roomType === 'ranked') trackRankedMatch(room.game, randomUUID(), players)
+        room.startError = null
+        room.loading = { id: randomUUID(), expiresAt: wallTime + mapLoadTimeoutMs, ready: new Set(), departures: [] }
         broadcast(room)
-        broadcastPark(room)
         return result()
       }
       case 'select_mode':
@@ -498,8 +627,8 @@ export function createLobbyServer({
       try { message = JSON.parse(raw.toString()) } catch { return }
       if (message?.type === 'game_input') {
         const game = socket.player?.room.game
-        const now = performance.now()
-        if (game && !game.result && (game.modeId !== 'Hitman' || now < game.matchEndsAt)) {
+        const now = matchTime(game)
+        if (game && !game.result && !game.stopVote && (game.modeId !== 'Hitman' || now < game.matchEndsAt)) {
           setParkInput(game.players.get(socket.player.id), message, now)
         }
         return
@@ -515,8 +644,11 @@ export function createLobbyServer({
       const player = socket.player
       if (!player || player.socket !== socket) return
       player.socket = null
+      player.room.loading?.ready.delete(player.id)
       stopParkInput(player.room.game?.players.get(player.id))
-      if (player.room.game) stopParkItemSkill(player.room.game, player.id, performance.now())
+      if (player.room.game && !player.room.game.stopVote) {
+        stopParkItemSkill(player.room.game, player.id, matchTime(player.room.game))
+      }
       broadcast(player.room)
       player.expiry = setTimeout(() => removePlayer(player), reconnectGraceMs)
       player.expiry.unref()
@@ -545,15 +677,21 @@ export function createLobbyServer({
     }
   }, authRefreshMs)
   refreshAccounts.unref()
-  let lastTick = performance.now()
   const simulation = setInterval(() => {
-    const now = performance.now()
-    const elapsed = Math.min(now - lastTick, 100)
-    lastTick = now
+    const wallTime = performance.now()
     for (const room of rooms.values()) {
-      if (!room.game) continue
-      stepPark(room.game, elapsed, now)
-      broadcastPark(room, now)
+      if (room.loading) {
+        expireLoading(room, wallTime)
+        continue
+      }
+      const game = room.game
+      if (!game || !updateStopVote(room, wallTime)) continue
+      if (!game.stopVote) {
+        const now = matchTime(game, wallTime)
+        stepPark(game, Math.min(now - game.lastStepAt, 100), now)
+        game.lastStepAt = now
+      }
+      broadcastPark(room, wallTime)
     }
   }, 50)
   simulation.unref()

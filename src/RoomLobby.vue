@@ -270,8 +270,8 @@ defineExpose({ focusHeading, readState })
           </select>
         </div>
       </header>
-      <p v-if="reconnecting || roomError" class="connection-status" role="status">
-        {{ reconnecting ? 'Reconnecting to your room…' : roomError }}
+      <p v-if="reconnecting || roomError || room.startError" class="connection-status" role="status">
+        {{ reconnecting ? 'Reconnecting to your room…' : roomError || room.startError }}
       </p>
 
       <div class="room-layout">

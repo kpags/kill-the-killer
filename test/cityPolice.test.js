@@ -52,6 +52,8 @@ test('a police bust in Last Man Standing shows a private cue and respawns withou
   assert.equal(parkView(game, suspect.id, bustedAt).wantedSeconds, undefined)
   const publicView = parkView(game, observer.id, bustedAt)
   assert.equal(publicView.victimCue, undefined)
+  const bust = publicView.combatFeed.find(({ kind }) => kind === 'police-bust')
+  assert.deepEqual(bust?.actor, { name: suspect.name, color: suspect.color })
   assert.equal(publicView.actors.find(({ id }) => id === suspect.id).pose, 'death')
   assert.equal(publicView.actors.find(({ id }) => id === officer.id).pose, 'attack')
   assert.deepEqual(publicView.target, { name: suspect.name, color: suspect.color })

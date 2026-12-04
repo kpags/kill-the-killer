@@ -8,6 +8,7 @@ const props = defineProps({
   lockAim: { type: Function, required: true },
   playSounds: { type: Function, required: true },
   reconnecting: Boolean,
+  paused: Boolean,
 })
 const emit = defineEmits(['close'])
 const dialog = ref(null)
@@ -23,7 +24,7 @@ const showingShot = computed(() => props.round.lastShot && clock.value < props.r
 const showingFinal = computed(() => complete.value && !showingShot.value)
 const showingImpact = computed(() => showingShot.value && clock.value >= props.round.lastShot.impactAt)
 const points = computed(() => showingImpact.value ? props.round.lastShot.points : null)
-const blocked = computed(() => busy.value || props.reconnecting || complete.value || clock.value < props.round.scanAt)
+const blocked = computed(() => busy.value || props.reconnecting || props.paused || complete.value || clock.value < props.round.scanAt)
 const x = computed(() => showingShot.value ? props.round.lastShot.x
   : props.round.lockedX ?? rangeCoordinate('x', props.round.scanAt, clock.value))
 const y = computed(() => showingShot.value ? props.round.lastShot.y
@@ -42,7 +43,7 @@ let snapshotAt = performance.now()
 let frameId
 let disposed = false
 
-watch(() => props.serverTime, () => { snapshotAt = performance.now() }, { flush: 'sync' })
+watch([() => props.serverTime, () => props.paused], () => { snapshotAt = performance.now() }, { flush: 'sync' })
 watch(showingImpact, (visible) => {
   if (visible) props.playSounds([{ kind: 'firing-shot' }])
 }, { flush: 'post' })
@@ -51,7 +52,7 @@ watch(showingFinal, (visible) => {
 }, { flush: 'post' })
 
 function render(now) {
-  clock.value = Math.max(clock.value, props.serverTime + Math.max(0, now - snapshotAt))
+  if (!props.paused) clock.value = Math.max(clock.value, props.serverTime + Math.max(0, now - snapshotAt))
   frameId = requestAnimationFrame(render)
 }
 

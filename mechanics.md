@@ -6,6 +6,9 @@
 - **Create** opens a new public room. The eye beside **Room** lets the host switch between public and private. Private rooms are accessed using the invite code through the lobby's **Join** button.
 - New rooms start in **Chill**, which supports humans and bots and returns players to Home after the winner sequence. The host can choose **Ranked** in the room header. Ranked requires at least two distinct human accounts and disables bots. Confirm switching to Ranked to remove any existing bots. Changing the room type clears all human ready states.
 - The lobby shows each public room's **Ranked** or **Chill** badge beside the host's name. The room type is locked once the match begins.
+- **Start** locks the room and displays **Loading City** or **Loading Park**. The match clock and simulation begin after all humans finish loading the selected map. Bots count as loaded automatically. A reconnecting player must confirm loading again.
+- A player who leaves during loading, misses the 60-second deadline, encounters a load error, or stays disconnected beyond the reconnect window returns to Home. If the host leaves, another human takes over. When enough players remain, the match starts and the combat feed shows **PlayerName disconnects** for each departure. If fewer than two participants remain, the room reopens with a startup message.
+- During a Ranked match, only the host can use **Exit** in the pause menu. Exit pauses the match for a **Stop** or **Continue** vote. The host starts with a Stop vote. Every human, including spectators, can vote or change their choice while the ballot is open. Votes resolve when everyone has voted or 15 seconds pass. Uncast ballots are ignored. Continue or a tie resumes play. A Stop majority returns everyone to Home and skips the winner sequence and Elo changes.
 - Human player slots show a faint still of the player's saved rank model. Hover or focus a slot to see its floating animation. Reduced-motion mode uses a still preview.
 
 ## Map distance
@@ -235,6 +238,7 @@ Each guide matches its own template's dimensions. The areas use different image 
 - The officer busts a visible suspect within the normal Fist range. Nearby players see the officer attack, the suspect play their death animation, and the officer walk home. Only the suspect sees the **Busted** animation. In Last Man Standing, the suspect respawns after five seconds and keeps their target assignment, following the same rules as a vehicle hit. Hitman applies its usual respawn and death count.
 - A ranged weapon can kill the officer and immediately end the chase. The shooter gets the standard NPC penalty with the private message **You killed a police officer.**
 - City uses the shared in-game sounds for kills, stuns, items, crowd reactions, and penalties. Vehicle deaths and police busts use the kill sound. Pothole stumbles use the quick-stun sound. Area effects play to players in the same area and follow the SFX setting.
+- Vehicle deaths and police busts appear in the combat feed as **A car killed PlayerName** and **PlayerName is busted**. The name uses the player's stickman color.
 - Potholes in Trash are passive. Walking over one is safe. Sprinting over one plays `bump/back.gif`, carries the player two map pixels forward in the sprint direction from the stumble point, and stops them for one second. The same pothole becomes active for that player again once they move clear of it.
 
 ### City Art Painting
@@ -355,6 +359,8 @@ Food Stalls uses the map key `food_stalls` and the asset folder `2_food_stalls`.
 - Combat stamina deductions remain pending.
 
 ## Change log
+
+- 2026-12-04 — Added shared map loading, Ranked stop votes, and colored City traffic and police combat feed entries.
 
 - 2026-12-04 — Centered the Career rank display, added Elo and rank-change sounds, and removed the Ranked Result heading from the results popup.
 

@@ -32,7 +32,7 @@ function createBotEncounter(players, _random, modeId, startedAt) {
   return game
 }
 
-async function setup(context, options) {
+async function setup(context, { autoLoadMap = true, ...options } = {}) {
   const authenticate = async (cookie) => {
     if (!cookie?.startsWith('test-account=')) return null
     const username = decodeURIComponent(cookie.slice('test-account='.length))
@@ -51,9 +51,20 @@ async function setup(context, options) {
     const headers = username ? { Cookie: 'test-account=' + encodeURIComponent(username) } : {}
     const socket = new WebSocket(url, { headers })
     const messages = []
-    socket.on('message', (event) => messages.push(JSON.parse(event.toString())))
-    await once(socket, 'open')
     let requestId = 0
+    let loadingId
+    let room
+    socket.on('message', (event) => {
+      const message = JSON.parse(event.toString())
+      messages.push(message)
+      if (message.type !== 'room') return
+      room = message.room
+      if (autoLoadMap && room.phase === 'loading' && room.loadingId !== loadingId) {
+        loadingId = room.loadingId
+        socket.send(JSON.stringify({ type: 'map_ready', requestId: ++requestId, loadingId }))
+      }
+    })
+    await once(socket, 'open')
 
     async function waitFor(predicate, timeout = 2000) {
       let index = messages.findIndex(predicate)
@@ -69,14 +80,172 @@ async function setup(context, options) {
       username,
       reconnect: () => connect(username),
       waitFor,
-      command(type, attributes) {
+      async command(type, attributes) {
         const id = ++requestId
         socket.send(JSON.stringify({ type, requestId: id, ...attributes }))
-        return waitFor((message) => message.type === 'result' && message.requestId === id)
+        const result = await waitFor((message) => message.type === 'result' && message.requestId === id)
+        if (type === 'start' && autoLoadMap && !result.error) {
+          while (room?.phase !== 'park') await once(socket, 'message', { signal: AbortSignal.timeout(2000) })
+        }
+        return result
       },
     }
   }
 }
+
+async function readyRoom(host, guests, { ranked = false, mapId, modeId } = {}) {
+  const created = await host.command('create')
+  if (ranked) assert.equal((await host.command('set_room_type', { roomType: 'ranked' })).error, undefined)
+  if (mapId) assert.equal((await host.command('select_map', { mapId })).error, undefined)
+  if (modeId) assert.equal((await host.command('select_mode', { modeId })).error, undefined)
+  const joined = []
+  for (const guest of guests) joined.push(await guest.command('join', { code: created.room.code }))
+  await ready(host, created.playerId)
+  for (const [index, guest] of guests.entries()) await ready(guest, joined[index].playerId)
+  return [created, ...joined]
+}
+
+test('map loading locks the room and waits for each online human to confirm the current attempt', async (context) => {
+  let startedAt
+  const connect = await setup(context, {
+    autoLoadMap: false,
+    createGame(players, random, modeId, now, mapId) {
+      startedAt = now
+      return createParkSession(players, random, modeId, now, mapId)
+    },
+  })
+  const [host, guest, viewer] = await Promise.all([connect(), connect(), connect()])
+  const [created, joined] = await readyRoom(host, [guest], { mapId: 'city', modeId: 'Hitman' })
+  await host.command('start')
+  const { room: { loadingId, selectedMapId } } = await guest.waitFor((message) => message.room?.phase === 'loading')
+  assert.equal(selectedMapId, 'city')
+  assert.deepEqual((await viewer.command('list_rooms')).rooms, [])
+  assert.match((await viewer.command('join', { code: created.room.code })).error, /loading/)
+  assert.match((await host.command('select_map', { mapId: 'park' })).error, /loading/)
+  await guest.command('map_ready', { loadingId })
+  await guest.command('map_ready', { loadingId })
+  await host.command('map_ready', { loadingId: 'old' })
+  assert.equal(startedAt, undefined)
+
+  const reconnected = await guest.reconnect()
+  assert.equal((await reconnected.command('resume', { token: joined.token })).room.loadingId, loadingId)
+  await host.command('map_ready', { loadingId })
+  assert.equal(startedAt, undefined)
+  const beforeStart = performance.now()
+  await reconnected.command('map_ready', { loadingId })
+  const { state } = await host.waitFor((message) => message.type === 'park')
+  assert.ok(startedAt >= beforeStart)
+  assert.equal(state.mapId, 'city')
+  assert.ok(state.matchEndsAt > state.serverTime)
+})
+
+test('failed map load transfers the host and announces the departure in the first match snapshot', async (context) => {
+  const connect = await setup(context, { autoLoadMap: false })
+  const [host, first, second] = await Promise.all([connect(), connect(), connect()])
+  const [created, joined] = await readyRoom(host, [first, second])
+  await host.command('start')
+  const { room: { loadingId } } = await first.waitFor((message) => message.room?.phase === 'loading')
+  await second.command('map_ready', { loadingId })
+  await host.command('map_failed', { loadingId })
+  assert.match((await host.waitFor((message) => message.type === 'room_closed')).reason, /could not load/)
+  const { room } = await first.waitFor((message) => message.room?.hostId === joined.playerId)
+  assert.equal(room.phase, 'loading')
+  assert.equal((await host.command('resume', { token: created.token })).code, 'SESSION_ENDED')
+  await first.command('map_ready', { loadingId })
+  const { state } = await second.waitFor((message) => message.type === 'park')
+  assert.deepEqual(state.combatFeed.map(({ kind, actor }) => [kind, actor.name]), [['startup-disconnect', host.username]])
+})
+
+test('map load timeout returns a room below the minimum to the lobby', async (context) => {
+  const connect = await setup(context, { autoLoadMap: false, mapLoadTimeoutMs: 250 })
+  const [host, guest] = await Promise.all([connect(), connect()])
+  await readyRoom(host, [guest])
+  await host.command('start')
+  const { room: { loadingId } } = await guest.waitFor((message) => message.room?.phase === 'loading')
+  await host.command('map_ready', { loadingId })
+  assert.match((await guest.waitFor((message) => message.type === 'room_closed')).reason, /long to load/)
+  const { room } = await host.waitFor((message) => message.room?.startError)
+  assert.equal(room.phase, 'lobby')
+  assert.equal(room.slots.filter(Boolean).length, 1)
+  assert.match(room.startError, /Too few players/)
+})
+
+test('Ranked stop votes enforce host authority, freeze actions and time, and resume on a tie', async (context) => {
+  let game
+  const connect = await setup(context, {
+    settleRankedMatch() { assert.fail('Stopping should skip Elo settlement.') },
+    createGame(...args) {
+      game = createParkSession(...args)
+      return game
+    },
+  })
+  const [host, guest] = await Promise.all([connect(), connect()])
+  const [, joined] = await readyRoom(host, [guest], { ranked: true, modeId: 'Hitman' })
+  await host.command('start')
+  assert.match((await guest.command('leave')).error, /Only host can initiate/)
+  assert.match((await guest.command('begin_stop_vote')).error, /Only host can initiate/)
+  assert.match((await host.command('leave')).error, /Start a vote/)
+  assert.equal((await host.command('begin_stop_vote')).error, undefined)
+  const { state: paused } = await guest.waitFor((message) => message.state?.stopVote)
+  const voteId = paused.stopVote.id
+  assert.deepEqual([paused.stopVote.stop, paused.stopVote.continue, paused.stopVote.choice], [1, 0, undefined])
+  const resumed = await guest.reconnect()
+  await resumed.command('resume', { token: joined.token })
+  assert.match((await resumed.command('cast_stop_vote', { voteId: 'old', choice: 'continue' })).error, /closed/)
+  assert.match((await resumed.command('interact')).error, /paused/)
+  resumed.socket.send(JSON.stringify({ type: 'game_input', x: 1, y: 0, sprint: true }))
+  const { state: frozen } = await resumed.waitFor((message) => message.state?.stopVote?.remainingMs < paused.stopVote.remainingMs)
+  assert.equal(frozen.serverTime, paused.serverTime)
+  assert.deepEqual(frozen.actors, paused.actors)
+  assert.equal((await resumed.command('cast_stop_vote', { voteId, choice: 'continue' })).error, undefined)
+  const { state: running } = await host.waitFor((message) => message.state && !message.state.stopVote
+    && message.state.serverTime >= paused.serverTime)
+  assert.equal(running.matchEndsAt, paused.matchEndsAt)
+  assert.ok(game.pausedMs > 0)
+  await host.command('begin_stop_vote')
+  const { state: next } = await resumed.waitFor((message) => message.state?.stopVote?.id !== voteId && message.state?.stopVote)
+  await resumed.command('cast_stop_vote', { voteId: next.stopVote.id, choice: 'stop' })
+  for (const player of [host, resumed]) {
+    assert.match((await player.waitFor((message) => message.type === 'room_closed')).reason, /stopped by vote/)
+  }
+  assert.equal(game.result, null)
+  assert.equal(game.ranking.settlement, undefined)
+})
+
+test('the stop vote settles on timeout with uncast votes excluded', async (context) => {
+  const connect = await setup(context, { stopVoteMs: 100, settleRankedMatch: async () => [] })
+  const [host, guest] = await Promise.all([connect(), connect()])
+  await readyRoom(host, [guest], { ranked: true })
+  await host.command('start')
+  await host.command('begin_stop_vote')
+  assert.match((await guest.waitFor((message) => message.type === 'room_closed')).reason, /stopped by vote/)
+})
+
+test('a stop ballot survives reconnect grace and drops when the voter leaves the match', async (context) => {
+  const connect = await setup(context, { reconnectGraceMs: 300, settleRankedMatch: async () => [] })
+  const [host, guest, third] = await Promise.all([connect(), connect(), connect()])
+  const [, joined] = await readyRoom(host, [guest, third], { ranked: true })
+  await host.command('start')
+  await host.command('begin_stop_vote')
+  const { state: { stopVote } } = await guest.waitFor((message) => message.state?.stopVote)
+  await guest.command('cast_stop_vote', { voteId: stopVote.id, choice: 'stop' })
+  const reconnect = await guest.reconnect()
+  assert.equal((await reconnect.command('resume', { token: joined.token })).error, undefined)
+  const { state: active } = await reconnect.waitFor((message) => message.state?.stopVote)
+  assert.equal(active.stopVote.choice, 'stop')
+  await reconnect.command('cast_stop_vote', { voteId: stopVote.id, choice: 'continue' })
+  await host.command('cast_stop_vote', { voteId: stopVote.id, choice: 'continue' })
+  reconnect.socket.close()
+  const { state: dropped } = await third.waitFor((message) => message.state?.stopVote?.continue === 1
+    && message.state.combatFeed.some(({ kind }) => kind === 'player-left'))
+  assert.equal(dropped.stopVote.stop, 0)
+  const afterGrace = await guest.reconnect()
+  assert.equal((await afterGrace.command('resume', { token: joined.token })).code, 'SESSION_ENDED')
+  await third.command('cast_stop_vote', { voteId: stopVote.id, choice: 'stop' })
+  const { state: resumed } = await host.waitFor((message) => message.state && !message.state.stopVote
+    && message.state.serverTime >= active.serverTime)
+  assert.equal(resumed.matchEnded, false)
+})
 
 test('room authentication rejects anonymous upgrades and room tokens from a different account', async (context) => {
   const connect = await setup(context)
