@@ -58,10 +58,11 @@ function checkSession(refresh = false) {
   return request
 }
 
-async function purchaseItem(itemId) {
+async function purchase(id, kind) {
   const accountId = user.value?.id
   try {
-    const result = await accountRequest('purchase-item', { itemId })
+    const result = kind === 'perk' ? await accountRequest('purchase-perk', { perkId: id })
+      : await accountRequest('purchase-item', { itemId: id })
     if (!disposed && user.value?.id === accountId) {
       revision++
       economy.value = result.economy
@@ -129,7 +130,7 @@ onUnmounted(() => {
     <Transition name="logout-slide" :css="slideToLogin" :duration="300" @before-leave="deactivateOutgoingPage"
       @after-enter="slideToLogin = false" @enter-cancelled="slideToLogin = false">
       <div v-if="user" :key="user.id">
-        <GameShell :account-id="user.id" :is-guest="user.isGuest" :economy="economy" :purchase-item="purchaseItem"
+        <GameShell :account-id="user.id" :is-guest="user.isGuest" :economy="economy" :purchase="purchase"
           @logout="logout" @check-session="checkSession(true)" />
       </div>
       <AuthPage v-else key="login" @login="login" @show-key="showKey" />

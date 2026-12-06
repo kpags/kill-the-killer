@@ -3,14 +3,15 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { currencyNames } from '../shared/economy.js'
 import { inventory, inventoryCategory, inventorySlotTypes } from '../shared/inventory.js'
-import { perkDescriptions } from '../shared/perks.js'
+import { perkCatalog, perkDescriptions } from '../shared/perks.js'
 import { inventoryIcon } from './inventoryArt.js'
 import { perkIcon, perkName } from './perkArt.js'
 import { currencyIcons } from './currencyArt.js'
 
 const props = defineProps({
   unlockedItemIds: { type: Array, required: true },
-  purchaseItem: { type: Function, required: true },
+  unlockedPerkIds: { type: Array, required: true },
+  purchase: { type: Function, required: true },
 })
 const perkSlots = defineModel({ type: Array, required: true })
 const itemSlots = defineModel('items', { type: Array, required: true })
@@ -46,7 +47,7 @@ let suppressTap = false
 
 const perkNames = Object.keys(perkDescriptions)
 const inventoryIds = Object.keys(inventory)
-const unlockedItems = computed(() => new Set(props.unlockedItemIds))
+const unlockedChoices = computed(() => new Set(isInventory.value ? props.unlockedItemIds : props.unlockedPerkIds))
 const inventoryLabels = ['Melee', 'Ranged', 'Utility 1', 'Utility 2']
 const inventoryType = computed(() => inventorySlotTypes[selectedSlot.value])
 const choices = computed(() => isInventory.value
@@ -67,11 +68,11 @@ function imageOf(id) {
 }
 
 function priceOf(id) {
-  return isInventory.value ? inventory[id]?.price : null
+  return (isInventory.value ? inventory : perkCatalog)[id]?.price
 }
 
 function isLocked(id) {
-  return priceOf(id)?.value != null && !unlockedItems.value.has(id)
+  return priceOf(id)?.value != null && !unlockedChoices.value.has(id)
 }
 
 function choiceLabel(id) {
@@ -134,23 +135,23 @@ function equip(id) {
 }
 
 function showPurchaseFeedback(text, deduction = false) {
-  if (isInventory.value && carousel.value) {
-    purchaseFeedback.value = { id: ++purchaseFeedbackId, text, deduction }
-  }
+  purchaseFeedback.value = { id: ++purchaseFeedbackId, text, deduction }
 }
 
 async function selectChoice(id) {
   if (!choices.value.includes(id)) return
   if (!isLocked(id)) return equip(id)
   if (purchasePending.value) return
+  const tab = activeTab.value
   purchasePending.value = id
   tooltip.value = null
   try {
-    const chargedAmount = await props.purchaseItem(id)
-    if (chargedAmount > 0) showPurchaseFeedback(`-${chargedAmount}`, true)
+    const chargedAmount = await props.purchase(id, tab === 'perks' ? 'perk' : 'item')
+    if (carousel.value && activeTab.value === tab && chargedAmount > 0) showPurchaseFeedback(`-${chargedAmount}`, true)
   } catch (error) {
+    if (!carousel.value || activeTab.value !== tab) return
     if (error.status === 409) showPurchaseFeedback('Not Enough Money')
-    else if (isInventory.value && carousel.value) toast.error(error.message)
+    else toast.error(error.message)
   } finally {
     purchasePending.value = null
   }
@@ -324,7 +325,7 @@ onUnmounted(() => {
       </div>
 
       <div class="perk-picker">
-        <div v-if="isInventory" class="inventory-purchase-feedback" role="status">
+        <div class="inventory-purchase-feedback" role="status">
           <span v-if="purchaseFeedback" :key="purchaseFeedback.id" class="inventory-purchase-message"
             :class="{ 'is-deduction': purchaseFeedback.deduction }" @animationend.self="purchaseFeedback = null">
             {{ purchaseFeedback.text }}

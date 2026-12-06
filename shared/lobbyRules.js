@@ -1,4 +1,5 @@
 export const capacity = 6
+export const hostPageExitCode = 4402
 export const roomTypes = { ranked: 'Ranked', chill: 'Chill' }
 export const guestRoomError = 'Guests can only play in Chill rooms.'
 export const guestNameMaxLength = 15

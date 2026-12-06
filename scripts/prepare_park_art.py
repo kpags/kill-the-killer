@@ -132,14 +132,15 @@ def actor_frame(frame, preserve_details=False, consumable=False):
     return frame
 
 
-def atlas(name, frames, durations):
+def atlas(name, frames, durations, *, lossless=True):
     width, height = frames[0].size
     columns = min(4, len(frames))
     rows = (len(frames) + columns - 1) // columns
     sheet = Image.new("RGBA", (columns * width, rows * height))
     for index, frame in enumerate(frames):
         sheet.paste(frame, (index % columns * width, index // columns * height))
-    sheet.save(OUTPUT / f"{name}.webp", lossless=True, method=6)
+    options = {"lossless": True} if lossless else {"quality": 88, "alpha_quality": 100}
+    sheet.save(OUTPUT / f"{name}.webp", method=6, **options)
     return {"width": width, "height": height, "columns": columns, "durations": durations}
 
 
@@ -245,7 +246,7 @@ def scene_atlas(folder, name):
             durations.append(max(40, frame.info.get("duration", 100)))
             frame = frame.convert("RGBA")
             frames.append(frame if frame.size == size else frame.resize(size, Image.Resampling.LANCZOS))
-    return atlas(name, frames, durations)
+    return atlas(name, frames, durations, lossless=False)
 
 
 def vehicle_atlases():

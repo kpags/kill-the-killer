@@ -15,7 +15,7 @@ const props = defineProps({
 })
 
 const mapFiles = import.meta.glob('../data/maps/*.json', { eager: true, import: 'default' })
-const thumbnails = import.meta.glob('../assets/maps/*/thumbnail.png', {
+const thumbnails = import.meta.glob('../assets/maps/*/thumbnail.webp', {
   eager: true,
   import: 'default',
   query: '?url',
@@ -23,7 +23,7 @@ const thumbnails = import.meta.glob('../assets/maps/*/thumbnail.png', {
 const maps = Object.entries(mapFiles).flatMap(([path, definition]) => {
   const id = path.split('/').pop().slice(0, -5)
   if (definition.id !== id || !definition.areas) return []
-  return [{ id, name: mapName(id), thumbnail: thumbnails[`../assets/maps/${id}/thumbnail.png`] }]
+  return [{ id, name: mapName(id), thumbnail: thumbnails[`../assets/maps/${id}/thumbnail.webp`] }]
 }).sort((first, second) => compareMaps(first.id, second.id))
 const modes = Object.entries(gameModes).map(([id, instructions]) => ({ id, name: mapName(id), instructions }))
 

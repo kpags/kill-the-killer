@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { normalizeInviteCode } from '../shared/lobbyRules.js'
 import { freeInventoryIds, inventory, normalizeInventorySlots, unlockedInventorySlots } from '../shared/inventory.js'
-import { normalizePerkSlots } from '../shared/perks.js'
+import { freePerkIds, normalizePerkSlots, perkCatalog, unlockedPerkSlots } from '../shared/perks.js'
 import RoomLobby from './RoomLobby.vue'
 import RoomBrowser from './RoomBrowser.vue'
 import ParkGame from './ParkGame.vue'
@@ -15,7 +15,7 @@ import { useGameAudio } from './menuAudio.js'
 
 const props = defineProps({
   accountId: { type: String, required: true }, isGuest: Boolean, economy: Object,
-  purchaseItem: { type: Function, required: true },
+  purchase: { type: Function, required: true },
 })
 const emit = defineEmits(['logout', 'check-session'])
 const actions = ['Play', ...(props.isGuest ? [] : ['Career']), 'Perks & Inventory', 'Settings']
@@ -49,7 +49,9 @@ const homePerksButton = ref(null)
 const careerOpen = ref(false)
 const career = ref(null)
 const careerButton = ref(null)
-const equippedPerks = ref(normalizePerkSlots(loadLoadout(perkStorageKey, 'perks')))
+const unlockedPerkIds = computed(() => props.isGuest ? Object.keys(perkCatalog) : props.economy?.unlockedPerkIds ?? freePerkIds)
+const savedPerks = loadLoadout(perkStorageKey, 'perks')
+const equippedPerks = ref(props.isGuest ? normalizePerkSlots(savedPerks) : unlockedPerkSlots(savedPerks, unlockedPerkIds.value))
 const unlockedItemIds = computed(() => props.isGuest ? Object.keys(inventory) : props.economy?.unlockedItemIds ?? freeInventoryIds)
 const savedInventory = loadInventory()
 const equippedInventory = ref(props.isGuest ? normalizeInventorySlots(savedInventory)
@@ -146,6 +148,10 @@ function saveLoadout(storageKey, value) {
   } catch {}
 }
 
+if (!props.isGuest && Array.isArray(savedPerks) && (savedPerks.length !== equippedPerks.value.length
+  || equippedPerks.value.some((perk, index) => perk !== savedPerks[index]))) {
+  saveLoadout(perkStorageKey, equippedPerks.value)
+}
 watch(equippedPerks, (perks) => saveLoadout(perkStorageKey, perks), { flush: 'sync' })
 watch(equippedInventory, (items) => saveLoadout(accountInventoryKey, items), { flush: 'sync' })
 
@@ -313,6 +319,7 @@ onMounted(() => {
   portraitQuery.addEventListener('change', updateDisplayPrompt)
   document.addEventListener('fullscreenchange', updateDisplayPrompt)
   document.addEventListener('dragstart', preventDrag)
+  window.addEventListener('pagehide', connection.leaveHostPage)
   connection.restore()
   window.render_game_to_text = () => JSON.stringify(game.value?.readState() ?? lobby.value?.readState() ?? career.value?.readState() ?? {
     screen: browserOpen.value ? (joinFormOpen.value ? 'join' : 'lobby') : homePerksOpen.value ? 'perks' : homeSettingsOpen.value ? 'settings' : 'home',
@@ -328,6 +335,7 @@ onUnmounted(() => {
   portraitQuery.removeEventListener('change', updateDisplayPrompt)
   document.removeEventListener('fullscreenchange', updateDisplayPrompt)
   document.removeEventListener('dragstart', preventDrag)
+  window.removeEventListener('pagehide', connection.leaveHostPage)
   connection.dispose()
   delete window.render_game_to_text
 })
@@ -360,7 +368,8 @@ onUnmounted(() => {
     <RoomBrowser v-else-if="browserOpen" ref="browser" :rooms="publicRooms" :pending="pending" :notice="browserError || roomListError"
       @back="closeRoomBrowser" @create="openRoom('create')" @join-code="showJoinForm" @join-room="openRoom('join_public', { roomId: $event })" />
     <PerksInventory v-else-if="homePerksOpen" v-model="equippedPerks" v-model:items="equippedInventory"
-      :unlocked-item-ids="unlockedItemIds" :purchase-item="purchaseItem" class="game-scene" @back="closeHomePerks" />
+      :unlocked-item-ids="unlockedItemIds" :unlocked-perk-ids="unlockedPerkIds"
+      :purchase="purchase" class="game-scene" @back="closeHomePerks" />
     <CareerPage v-else-if="careerOpen && !isGuest" ref="career" class="game-scene" @back="closeCareer" @check-session="emit('check-session')" />
     <main v-else ref="home" class="home game-scene" :class="{ 'home-settings-open': homeSettingsOpen }">
       <section class="home-menu" aria-labelledby="game-title">

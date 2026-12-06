@@ -1,7 +1,7 @@
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { WebSocket, WebSocketServer } from 'ws'
-import { capacity, compareMaps, guestNameError, guestRoomError, normalizeGuestName, normalizeInviteCode,
+import { capacity, compareMaps, guestNameError, guestRoomError, hostPageExitCode, normalizeGuestName, normalizeInviteCode,
   normalizePlayerName, roomStartError, roomTypes } from '../shared/lobbyRules.js'
 import { rankAnimationMs, rankExitMs } from '../shared/ranking.js'
 import { playableMapIds } from '../shared/park.js'
@@ -12,7 +12,7 @@ import { advanceParkCombat, announceStartupDisconnects, attackInPark, equipParkI
   stopParkItemSkill, stunInPark } from './parkCombat.js'
 import { useSmokeInPark, useUtilityInPark } from './parkSmoke.js'
 import { normalizeInventorySlots, unlockedInventorySlots } from '../shared/inventory.js'
-import { normalizePerkSlots } from '../shared/perks.js'
+import { normalizePerkSlots, unlockedPerkSlots } from '../shared/perks.js'
 import { readParkArt, uploadParkArt } from './parkArt.js'
 import { matchResults, rankedMatchResults, trackMatch, trackRankedMatch } from './parkRanking.js'
 import { resolveParkDeparture } from './parkMatch.js'
@@ -269,6 +269,10 @@ export function createLobbyServer({
     if (wallTime < room.loading.expiresAt) return false
     const unready = room.slots.filter((player) => player && !player.isBot
       && (player.socket?.readyState !== WebSocket.OPEN || !room.loading.ready.has(player.id)))
+    if (unready.some((player) => player.id === room.hostId && player.socket?.readyState !== WebSocket.OPEN)) {
+      closeRoom(room, 'The host left the room.')
+      return true
+    }
     removeLoadingPlayers(room, unready, 'The map took too long to load.', wallTime)
     return true
   }
@@ -297,9 +301,9 @@ export function createLobbyServer({
     const index = room.slots.indexOf(player)
     if (index < 0) return
     const wallTime = performance.now()
-    if (room.loading) return removeLoadingPlayers(room, [player], 'You left while the map was loading.', wallTime)
     const wasHost = player.id === room.hostId
     if (wasHost && !room.game) return closeRoom(room, 'The host left the room.', player)
+    if (room.loading) return removeLoadingPlayers(room, [player], 'You left while the map was loading.', wallTime)
 
     const now = matchTime(room.game, wallTime)
     updateMatchDeadline(room.game, now)
@@ -328,7 +332,7 @@ export function createLobbyServer({
       isGuest: socket.account.isGuest === true,
       ready: false,
       isBot: false,
-      perks: normalizePerkSlots(perks),
+      perks: socket.account.isGuest ? normalizePerkSlots(perks) : unlockedPerkSlots(perks, socket.account.unlockedPerkIds),
       inventory: socket.account.isGuest ? normalizeInventorySlots(inventory)
         : unlockedInventorySlots(inventory, socket.account.unlockedItemIds),
       socket,
@@ -656,9 +660,10 @@ export function createLobbyServer({
         })
       }
     })
-    socket.on('close', () => {
+    socket.on('close', (code) => {
       const player = socket.player
       if (!player || player.socket !== socket) return
+      if (code === hostPageExitCode && player.id === player.room.hostId) return removePlayer(player)
       player.socket = null
       player.room.loading?.ready.delete(player.id)
       stopParkInput(player.room.game?.players.get(player.id))

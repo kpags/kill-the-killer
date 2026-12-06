@@ -3,6 +3,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { rankForElo } from '../shared/ranking.js'
 import { currencyNames, matchCurrency, startingWallet } from '../shared/economy.js'
 import { inventory } from '../shared/inventory.js'
+import { perkCatalog } from '../shared/perks.js'
 import { accountEconomy } from './accounts.js'
 import { formatSessionCookie, hashPassword, hashToken, newAccountKey, newToken, normalizeAccountKey,
   normalizeEmail, readSessionCookie, sessionSeconds, validPassword, validUsername, verifyPassword } from './security.js'
@@ -12,6 +13,10 @@ const invalidReset = 'The email or recovery key is incorrect.'
 const bodyLimit = 16 * 1024
 const rateWindowMs = 15 * 60 * 1000
 const limits = { register: 8, login: 30, guest: 60, 'reset-password': 20 }
+const purchases = {
+  'purchase-item': { catalog: inventory, field: 'itemId', name: 'item', method: 'purchaseItem' },
+  'purchase-perk': { catalog: perkCatalog, field: 'perkId', name: 'perk', method: 'purchasePerk' },
+}
 const guestLifetimeMs = 24 * 60 * 60 * 1000
 const guestSessionCapacity = 10_000
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
@@ -126,7 +131,7 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
   }
 
   function guestSession({ user, expiresAt, wallet }) {
-    return { user, expiresAt, economy: { wallet, unlockedItemIds: Object.keys(inventory) } }
+    return { user, expiresAt, economy: { wallet, unlockedItemIds: Object.keys(inventory), unlockedPerkIds: Object.keys(perkCatalog) } }
   }
 
   async function playAsGuest(response, tokenHash) {
@@ -251,7 +256,8 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
       return send(response, 200, { elo: session.elo })
     }
     const action = path?.startsWith('/api/auth/') && path.slice('/api/auth/'.length)
-    if (request.method !== 'POST' || !(action === 'logout' || action === 'purchase-item' || Object.hasOwn(limits, action))) {
+    const purchaseType = Object.hasOwn(purchases, action) ? purchases[action] : null
+    if (request.method !== 'POST' || !(action === 'logout' || purchaseType || Object.hasOwn(limits, action))) {
       throw new RequestError(404, 'The endpoint was not found.')
     }
     if (request.headers.origin !== appOrigin) throw new RequestError(403, 'This origin cannot submit account requests.')
@@ -267,18 +273,19 @@ export function createAuthServer({ accounts, appOrigin, rankServiceToken, logger
     if (action === 'guest') return playAsGuest(response, tokenHash)
     if (action === 'register') return register(response, body)
     if (action === 'login') return login(response, body, tokenHash, client)
-    if (action === 'purchase-item') {
-      if (findGuest(tokenHash)) throw new RequestError(403, 'All items are already available to guests.')
+    if (purchaseType) {
+      const { catalog, field, name, method } = purchaseType
+      if (findGuest(tokenHash)) throw new RequestError(403, `All ${name}s are already available to guests.`)
       const session = tokenHash && await accounts.findSession(tokenHash)
       if (!session) throw new RequestError(401, 'Log in to continue.')
-      const { itemId } = body
-      if (typeof itemId !== 'string' || !Object.hasOwn(inventory, itemId)) throw new RequestError(400, 'Unknown inventory item.')
-      const price = inventory[itemId].price
+      const id = body[field]
+      if (typeof id !== 'string' || !Object.hasOwn(catalog, id)) throw new RequestError(400, `Unknown ${name}.`)
+      const price = catalog[id].price
       if (price?.value == null) return send(response, 200, { economy: accountEconomy(session), chargedAmount: 0 })
       if (!Object.hasOwn(currencyNames, price.currency) || !Number.isSafeInteger(price.value) || price.value < 0) {
-        throw new RequestError(503, 'This item is temporarily unavailable.')
+        throw new RequestError(503, `This ${name} is temporarily unavailable.`)
       }
-      const purchase = await accounts.purchaseItem(session.id, itemId, price)
+      const purchase = await accounts[method](session.id, id, price)
       if (!purchase) throw new RequestError(409, 'Not enough money')
       return send(response, 200, purchase)
     }

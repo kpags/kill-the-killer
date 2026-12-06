@@ -3,15 +3,19 @@ import { readFile } from 'node:fs/promises'
 import { clampElo, eloChange } from '../shared/ranking.js'
 import { matchCurrency, startingWallet } from '../shared/economy.js'
 import { freeInventoryIds } from '../shared/inventory.js'
+import { freePerkIds } from '../shared/perks.js'
 
 const economyColumns = `users.ripc, users.kb, users.legacy_inventory, ARRAY(
   SELECT item_id FROM account_inventory_unlocks WHERE account_id = users.id ORDER BY item_id
-) AS purchased_items`
+) AS purchased_items, ARRAY(
+  SELECT perk_id FROM account_perk_unlocks WHERE account_id = users.id ORDER BY perk_id
+) AS purchased_perks`
 
 export function accountEconomy(row) {
   return {
     wallet: { ripc: row.ripc ?? startingWallet.ripc, kb: row.kb ?? startingWallet.kb },
     unlockedItemIds: [...new Set([...freeInventoryIds, ...(row.purchased_items ?? [])])],
+    unlockedPerkIds: [...new Set([...freePerkIds, ...(row.purchased_perks ?? [])])],
     legacyInventory: row.legacy_inventory === true,
   }
 }
@@ -36,7 +40,7 @@ export async function migrateAccounts(pool) {
     await client.query('SELECT pg_advisory_xact_lock(157520241)')
     await client.query('CREATE TABLE IF NOT EXISTS schema_migrations (version text PRIMARY KEY)')
     for (const version of ['001_accounts', '002_username_symbols', '003_account_recovery_keys', '004_account_ranks',
-      '005_account_economy']) {
+      '005_account_economy', '006_account_perk_unlocks']) {
       const applied = await client.query('SELECT version FROM schema_migrations WHERE version = $1', [version])
       if (applied.rowCount) continue
       const migration = new URL('./migrations/' + version + '.sql', import.meta.url)
@@ -75,6 +79,24 @@ async function settleRankedResults(client, { matchId, modeId, players }) {
 }
 
 export function createAccounts(pool) {
+  function purchase(accountId, id, { currency, value }, perk) {
+    return transaction(pool, async (client) => {
+      const lock = await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [accountId])
+      if (!lock.rowCount) return null
+      const { rows: [account] } = await client.query(`SELECT ${economyColumns} FROM users WHERE id = $1`, [accountId])
+      const owned = perk ? account.purchased_perks : account.purchased_items
+      if (value == null || owned.includes(id)) return { economy: accountEconomy(account), chargedAmount: 0 }
+      if (account[currency] < value) return null
+      account[currency] -= value
+      await client.query('UPDATE users SET ripc = $2, kb = $3 WHERE id = $1', [accountId, account.ripc, account.kb])
+      const insert = perk ? 'INSERT INTO account_perk_unlocks (account_id, perk_id) VALUES ($1, $2)'
+        : 'INSERT INTO account_inventory_unlocks (account_id, item_id) VALUES ($1, $2)'
+      await client.query(insert, [accountId, id])
+      owned.push(id)
+      return { economy: accountEconomy(account), chargedAmount: value }
+    })
+  }
+
   return {
     async check() {
       await pool.query('SELECT 1')
@@ -119,23 +141,11 @@ export function createAccounts(pool) {
     async deleteSession(tokenHash) {
       await pool.query('DELETE FROM auth_sessions WHERE token_hash = $1', [tokenHash])
     },
-    async purchaseItem(accountId, itemId, { currency, value }) {
-      return transaction(pool, async (client) => {
-        const { rows: [balance] } = await client.query('SELECT ripc, kb, legacy_inventory FROM users WHERE id = $1 FOR UPDATE', [accountId])
-        if (!balance) return null
-        const { rows } = await client.query('SELECT item_id FROM account_inventory_unlocks WHERE account_id = $1', [accountId])
-        const purchased = rows.map(({ item_id }) => item_id)
-        let chargedAmount = 0
-        if (!purchased.includes(itemId) && value != null) {
-          if (balance[currency] < value) return null
-          balance[currency] -= value
-          await client.query('UPDATE users SET ripc = $2, kb = $3 WHERE id = $1', [accountId, balance.ripc, balance.kb])
-          await client.query('INSERT INTO account_inventory_unlocks (account_id, item_id) VALUES ($1, $2)', [accountId, itemId])
-          purchased.push(itemId)
-          chargedAmount = value
-        }
-        return { economy: accountEconomy({ ...balance, purchased_items: purchased }), chargedAmount }
-      })
+    purchaseItem(accountId, itemId, price) {
+      return purchase(accountId, itemId, price, false)
+    },
+    purchasePerk(accountId, perkId, price) {
+      return purchase(accountId, perkId, price, true)
     },
     async settleRankedMatch(match) {
       return transaction(pool, (client) => settleRankedResults(client, match))

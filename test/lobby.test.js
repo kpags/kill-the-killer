@@ -5,6 +5,7 @@ import test from 'node:test'
 import { WebSocket } from 'ws'
 import { createLobbyServer } from '../server/lobby.js'
 import { createParkSession } from '../server/parkSession.js'
+import { hostPageExitCode } from '../shared/lobbyRules.js'
 import { areas, areasFor, constrain } from '../shared/park.js'
 import { artHeight, artWidth } from '../shared/parkActivity.js'
 
@@ -32,11 +33,11 @@ function createBotEncounter(players, _random, modeId, startedAt) {
   return game
 }
 
-async function setup(context, { autoLoadMap = true, guestAccounts = [], ...options } = {}) {
+async function setup(context, { autoLoadMap = true, guestAccounts = [], ownedPerks = {}, ...options } = {}) {
   const authenticate = async (cookie) => {
     if (!cookie?.startsWith('test-account=')) return null
     const username = decodeURIComponent(cookie.slice('test-account='.length))
-    return { id: username, username, expiresAt: Date.now() + 60_000,
+    return { id: username, username, expiresAt: Date.now() + 60_000, unlockedPerkIds: ownedPerks[username],
       ...(guestAccounts.includes(username) && { isGuest: true }) }
   }
   const server = createLobbyServer({ port: 0, host: '127.0.0.1', reconnectGraceMs: 500, authenticate, ...options })
@@ -688,17 +689,21 @@ test('a human departure is announced and the last remaining player wins in eithe
 })
 
 test('room memberships carry validated perk slots into matches and retain them on resume', { timeout: 5000 }, async (context) => {
-  const connect = await setup(context)
+  const connect = await setup(context, { guestAccounts: ['Guest'], ownedPerks: { Buyer: ['antidote', 'helmet'] } })
   const host = await connect()
   const created = await host.command('create', { perks: ['gas_mask', 'athletic', 'helmet'] })
-  const guest = await connect()
+  const guest = await connect('Guest')
   const joined = await guest.command('join', { code: created.room.code, perks: ['invalid', 'gomu_gomu'] })
+  const buyer = await connect('Buyer')
+  const buyerRoom = await buyer.command('join', { code: created.room.code, perks: ['helmet', 'athletic'] })
   assert.equal(joined.room.slots[0].perks, undefined)
   await ready(host, created.playerId)
   await ready(guest, joined.playerId)
+  await ready(buyer, buyerRoom.playerId)
   assert.equal((await host.command('start')).error, undefined)
-  assert.deepEqual((await host.waitFor(({ type }) => type === 'park')).state.perks, ['gas_mask', 'athletic'])
+  assert.deepEqual((await host.waitFor(({ type }) => type === 'park')).state.perks, ['gas_mask', null])
   assert.deepEqual((await guest.waitFor(({ type }) => type === 'park')).state.perks, [null, 'gomu_gomu'])
+  assert.deepEqual((await buyer.waitFor(({ type }) => type === 'park')).state.perks, ['helmet', null])
   const resumed = await guest.reconnect()
   assert.equal((await resumed.command('resume', { token: joined.token, perks: ['antidote', 'helmet'] })).error, undefined)
   assert.deepEqual((await resumed.waitFor(({ type }) => type === 'park')).state.perks, [null, 'gomu_gomu'])
@@ -1149,6 +1154,25 @@ test('a reconnect restores membership until the disconnect grace expires', { tim
   await newGuest.waitFor(({ type }) => type === 'room_closed')
 })
 
+test('an intentional host page exit closes both lobby and loading rooms without waiting for reconnect', async (context) => {
+  const connect = await setup(context, { autoLoadMap: false, reconnectGraceMs: 15_000 })
+  for (const loading of [false, true]) {
+    const [host, member] = await Promise.all([connect(), connect()])
+    const [created, joined] = await readyRoom(host, [member])
+    if (loading) {
+      assert.equal((await host.command('start')).error, undefined)
+      await member.waitFor(({ room }) => room?.phase === 'loading')
+    }
+    host.socket.close(hostPageExitCode)
+    assert.match((await member.waitFor(({ type }) => type === 'room_closed')).reason, /host left/)
+    assert.equal((await member.command('resume', { token: joined.token })).code, 'SESSION_ENDED')
+    assert.match((await member.command('join', { code: created.room.code })).error, /not found/)
+    assert.deepEqual((await member.command('list_rooms')).rooms, [])
+    const restored = await host.reconnect()
+    assert.equal((await restored.command('resume', { token: created.token })).code, 'SESSION_ENDED')
+  }
+})
+
 test('host Start opens Park for the current roster and reconnect recovers the same actor', { timeout: 5000 }, async (context) => {
   const connect = await setup(context)
   const host = await connect()
@@ -1200,7 +1224,7 @@ test('host Start opens Park for the current roster and reconnect recovers the sa
   assert.equal(actor.color, original.color)
   assert.equal(restored.state.area, game.state.area)
   assert.ok((actor.x - original.x) * direction > 0)
-  await host.command('leave')
+  host.socket.close(hostPageExitCode)
   await replacement.waitFor(({ room }) => room?.hostId === joined.playerId)
   await replacement.waitFor(({ state }) => state?.combatFeed.some(({ kind }) => kind === 'player-left'))
 })

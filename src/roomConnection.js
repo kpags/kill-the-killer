@@ -1,15 +1,23 @@
 import { ref } from 'vue'
+import { hostPageExitCode } from '../shared/lobbyRules.js'
 
 const storageKey = 'kill-the-killer-room-session'
 const reconnectWindowMs = 10_000
 
 function loadSession(storageKey) {
-  try { return window.sessionStorage.getItem(storageKey) } catch { return null }
+  try {
+    const saved = window.sessionStorage.getItem(storageKey)
+    if (!saved?.startsWith('{')) return saved
+    const { token, isHost } = JSON.parse(saved)
+    if (!isHost) return token
+    window.sessionStorage.removeItem(storageKey)
+  } catch {}
+  return null
 }
 
-function saveSession(storageKey, token) {
+function saveSession(storageKey, token, isHost) {
   try {
-    if (token) window.sessionStorage.setItem(storageKey, token)
+    if (token) window.sessionStorage.setItem(storageKey, JSON.stringify({ token, isHost }))
     else window.sessionStorage.removeItem(storageKey)
   } catch {
     // The live connection still works when browser storage is unavailable.
@@ -47,6 +55,13 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
     onRoomClosed(reason)
   }
 
+  function updateRoom(snapshot) {
+    if (room.value?.hostId !== snapshot.hostId) {
+      saveSession(accountStorageKey, token, snapshot.hostId === playerId.value)
+    }
+    room.value = snapshot
+  }
+
   function receive(event) {
     const message = JSON.parse(event.data)
     if (message.type === 'room_closed') {
@@ -54,7 +69,7 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
       return
     }
     if (message.type === 'room' && token) {
-      room.value = message.room
+      updateRoom(message.room)
       return
     }
     if (message.type === 'park' && token) {
@@ -76,9 +91,8 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
     }
     if (message.token) {
       token = message.token
-      saveSession(accountStorageKey, token)
       playerId.value = message.playerId
-      room.value = message.room
+      updateRoom(message.room)
     }
     request.resolve(message)
   }
@@ -98,13 +112,16 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
         opening = null
         resolve(connection)
       }, { once: true })
-      connection.addEventListener('message', receive)
+      connection.addEventListener('message', (event) => {
+        if (socket === connection && connection.readyState === WebSocket.OPEN) receive(event)
+      })
       connection.addEventListener('close', (event) => {
         clearTimeout(timer)
-        socket = null
-        opening = null
         const error = new Error('Could not reach the room server.')
         reject(error)
+        if (socket !== connection) return
+        socket = null
+        opening = null
         for (const { reject: rejectRequest, timer: requestTimer } of pending.values()) {
           clearTimeout(requestTimer)
           rejectRequest(error)
@@ -174,6 +191,11 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
     },
     restore: beginReconnect,
     command,
+    leaveHostPage() {
+      if (!room.value || room.value.hostId !== playerId.value) return
+      clearRoom()
+      socket?.close(hostPageExitCode)
+    },
     async leave() {
       try {
         await command('leave')

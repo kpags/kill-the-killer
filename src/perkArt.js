@@ -1,10 +1,10 @@
 import { xrayVisionPerk } from '../shared/perks.js'
 
-const images = import.meta.glob('../assets/images/perks/*.png', { eager: true, import: 'default', query: '?url' })
+const images = import.meta.glob('../assets/images/perks/*.webp', { eager: true, import: 'default', query: '?url' })
 
 export function perkIcon(perk) {
   const filename = perk === xrayVisionPerk ? 'x-ray_vision' : perk
-  return filename && images[`../assets/images/perks/${filename}.png`]
+  return filename && images[`../assets/images/perks/${filename}.webp`]
 }
 
 export function perkName(perk) {

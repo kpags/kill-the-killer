@@ -15,7 +15,8 @@ export function createAccountVerifier(apiOrigin) {
     if (!user?.id || !user.username || !Number.isFinite(expires) || expires <= Date.now()) return null
     if (user.isGuest === true) return { id: user.id, username: user.username, expiresAt: expires, isGuest: true }
     const unlockedItemIds = Array.isArray(economy?.unlockedItemIds) ? economy.unlockedItemIds : undefined
-    return { id: user.id, username: user.username, expiresAt: expires, rankId: rankById(user.rankId)?.id, unlockedItemIds }
+    const unlockedPerkIds = Array.isArray(economy?.unlockedPerkIds) ? economy.unlockedPerkIds : undefined
+    return { id: user.id, username: user.username, expiresAt: expires, rankId: rankById(user.rankId)?.id, unlockedItemIds, unlockedPerkIds }
   }
 }
 

@@ -1,16 +1,100 @@
 {
-    "gas_mask": "Remove the smokey POV and see through smoke by other players.",
-    "antidote": "50% chance of not dying after 3 seconds of being hit by poisoned blowgun.",
-    "roller_skates": "Increase walk and sprint speed by 50%.",
-    "helmet": "30% chance of not being stunned by the assigned target only.",
-    "extra_ammo": "25% chance for the next cooldown of a range weapon to be 3 seconds only.",
-    "gomu_gomu": "Extends normal melee attacks to 44 map pixels.",
-    "athletic": "Increase speed of stamina regeneration by 50% and decrease stamina consumption by 30%.",
-    "prey_instincts": "When just standing or sitting, show the killer with blinking black color on their character. The closer the killer is, the intensity of the blinking will be.",
-    "predator_instincts": "When just standing or sitting, show the assigned target with blinking red color on their character. The closer the target is, the intensity of the blinking will be.",
-    "dodgeball_artist": "25% to dodge an attack from range or melee item.",
-    "x_ray_vision": "When in an area with hiding areas, every 10 seconds in the area, a 25% chance to reveal the player in a hiding area if any.",
-    "intimidation": "Players near the target after successfully killing it will have a heavy vignette and foggy effects to their POV for 3 seconds.",
-    "gluttony": "When consuming 5 straight foods or drinks, enter rage mode for 10 seconds where killing NPCs will not result to penalty.",
-    "assassin": "Entering a hiding spot gives a 30% chance to fire the equipped range item while still hidden. After firing from hiding, your current area is revealed to everyone for 5 seconds after you exit."
+    "gas_mask": {
+        "effect": "Remove the smokey POV and see through smoke by other players.",
+        "price": {
+            "currency": "kb",
+            "value": null
+        }
+    },
+    "antidote": {
+        "effect": "50% chance of not dying after 3 seconds of being hit by poisoned blowgun.",
+        "price": {
+            "currency": "kb",
+            "value": null
+        }
+    },
+    "roller_skates": {
+        "effect": "Increase walk and sprint speed by 50%.",
+        "price": {
+            "currency": "kb",
+            "value": 5
+        }
+    },
+    "helmet": {
+        "effect": "30% chance of not being stunned by the assigned target only.",
+        "price": {
+            "currency": "kb",
+            "value": 2
+        }
+    },
+    "extra_ammo": {
+        "effect": "25% chance for the next cooldown of a range weapon to be 3 seconds only.",
+        "price": {
+            "currency": "kb",
+            "value": 8
+        }
+    },
+    "gomu_gomu": {
+        "effect": "Extends normal melee attacks to 44 map pixels.",
+        "price": {
+            "currency": "kb",
+            "value": 12
+        }
+    },
+    "athletic": {
+        "effect": "Increase speed of stamina regeneration by 50% and decrease stamina consumption by 30%.",
+        "price": {
+            "currency": "kb",
+            "value": 10
+        }
+    },
+    "prey_instincts": {
+        "effect": "When just standing or sitting, show the killer with blinking black color on their character. The closer the killer is, the intensity of the blinking will be.",
+        "price": {
+            "currency": "kb",
+            "value": 20
+        }
+    },
+    "predator_instincts": {
+        "effect": "When just standing or sitting, show the assigned target with blinking red color on their character. The closer the target is, the intensity of the blinking will be.",
+        "price": {
+            "currency": "kb",
+            "value": 20
+        }
+    },
+    "dodgeball_artist": {
+        "effect": "25% to dodge an attack from range or melee item.",
+        "price": {
+            "currency": "kb",
+            "value": 15
+        }
+    },
+    "x_ray_vision": {
+        "effect": "When in an area with hiding areas, every 10 seconds in the area, a 25% chance to reveal the player in a hiding area if any.",
+        "price": {
+            "currency": "kb",
+            "value": 12
+        }
+    },
+    "intimidation": {
+        "effect": "Players near the target after successfully killing it will have a heavy vignette and foggy effects to their POV for 3 seconds.",
+        "price": {
+            "currency": "kb",
+            "value": 5
+        }
+    },
+    "gluttony": {
+        "effect": "When consuming 5 straight foods or drinks, enter rage mode for 10 seconds where killing NPCs will not result to penalty.",
+        "price": {
+            "currency": "kb",
+            "value": 2
+        }
+    },
+    "assassin": {
+        "effect": "Entering a hiding spot gives a 30% chance to fire the equipped range item while still hidden. After firing from hiding, your current area is revealed to everyone for 5 seconds after you exit.",
+        "price": {
+            "currency": "kb",
+            "value": 18
+        }
+    }
 }

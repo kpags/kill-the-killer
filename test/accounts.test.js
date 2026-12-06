@@ -186,6 +186,42 @@ test('only a signed-in registered account can purchase an item at the catalog pr
   assert.equal((await (await get('/api/auth/session', cookie)).json()).economy.wallet.ripc, 200)
 })
 
+test('perk purchases use the account Kill Bills balance and grant ownership once', async (context) => {
+  const { accounts, url, post } = await setup(context)
+  const token = newToken()
+  const cookie = `ktk_session=${token}`
+  const account = { id: randomUUID(), username: 'Buyer', ripc: 500, kb: 5,
+    purchased_perks: [], expires_at: new Date(Date.now() + 60_000) }
+  accounts.sessions.set(hashToken(token), account)
+  accounts.purchasePerk = async (accountId, perkId, { currency, value }) => {
+    assert.equal(accountId, account.id)
+    assert.equal(currency, 'kb')
+    if (account.purchased_perks.includes(perkId)) return { economy: accountEconomy(account), chargedAmount: 0 }
+    if (account[currency] < value) return null
+    account[currency] -= value
+    account.purchased_perks.push(perkId)
+    return { economy: accountEconomy(account), chargedAmount: value }
+  }
+  assert.equal((await post('purchase-perk', { perkId: 'helmet' })).status, 401)
+  assert.equal((await post('purchase-perk', { perkId: 'pistol' }, { cookie })).status, 400)
+  const free = await (await post('purchase-perk', { perkId: 'gas_mask' }, { cookie })).json()
+  assert.deepEqual(free.economy.unlockedPerkIds, ['gas_mask', 'antidote'])
+  assert.equal(free.chargedAmount, 0)
+  assert.equal((await post('purchase-perk', { perkId: 'extra_ammo' }, { cookie })).status, 409)
+  const bought = await (await post('purchase-perk', { perkId: 'helmet', price: 0 }, { cookie })).json()
+  assert.equal(bought.chargedAmount, 2)
+  assert.deepEqual(bought.economy.wallet, { ripc: 500, kb: 3 })
+  assert.deepEqual(bought.economy.unlockedPerkIds, ['gas_mask', 'antidote', 'helmet'])
+  assert.deepEqual((await createAccountVerifier(url)(cookie)).unlockedPerkIds, bought.economy.unlockedPerkIds)
+  const repeat = await (await post('purchase-perk', { perkId: 'helmet' }, { cookie })).json()
+  assert.deepEqual(repeat, { economy: bought.economy, chargedAmount: 0 })
+  const guest = await post('guest', {})
+  assert.ok((await guest.json()).economy.unlockedPerkIds.includes('extra_ammo'))
+  assert.equal((await post('purchase-perk', { perkId: 'helmet' }, {
+    cookie: guest.headers.get('set-cookie').split(';')[0],
+  })).status, 403)
+})
+
 test('Career reads the signed-in account and rank settlement requires a service credential', async (context) => {
   const { accounts, get, url } = await setup(context, { rankServiceToken: 'test-settlement-token' })
   const token = newToken()

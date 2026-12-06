@@ -8,8 +8,8 @@ WORKDIR /app
 COPY --from=dependencies /app/node_modules ./node_modules
 COPY package.json ./
 COPY backend ./backend
-COPY shared/ranking.js shared/inventory.js shared/economy.js ./shared/
-COPY data/inventory.json ./data/inventory.json
+COPY shared/ranking.js shared/inventory.js shared/economy.js shared/perks.js ./shared/
+COPY data/inventory.json data/perks.json ./data/
 USER node
 CMD ["node", "backend/index.js"]
 
