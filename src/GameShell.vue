@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { normalizeInviteCode } from '../shared/lobbyRules.js'
 import { freeInventoryIds, inventory, normalizeInventorySlots, unlockedInventorySlots } from '../shared/inventory.js'
 import { freePerkIds, normalizePerkSlots, perkCatalog, unlockedPerkSlots } from '../shared/perks.js'
@@ -11,6 +11,7 @@ import CareerPage from './CareerPage.vue'
 import PerksInventory from './PerksInventory.vue'
 import CurrencyAmounts from './CurrencyAmounts.vue'
 import { createRoomConnection } from './roomConnection.js'
+import { createParkArtLoader } from './parkArtLoader.js'
 import { useGameAudio } from './menuAudio.js'
 
 const props = defineProps({
@@ -168,6 +169,15 @@ const connection = createRoomConnection(async (reason) => {
   await focusPlay()
 }, (sounds) => playCombatSounds(sounds), { accountId: props.accountId, onSessionCheck: () => emit('check-session') })
 const { room, playerId, park, reconnecting } = connection
+const artLoader = shallowRef(null)
+watch(() => room.value?.selectedMapId, (mapId, _, onCleanup) => {
+  const loader = mapId ? createParkArtLoader(mapId) : null
+  artLoader.value = loader
+  if (loader) onCleanup(() => loader.dispose())
+}, { flush: 'sync' })
+watch(() => room.value?.phase === 'lobby' ? artLoader.value : null, (loader) => {
+  loader?.preload()
+}, { flush: 'post' })
 const menuActive = computed(() => room.value?.phase !== 'park')
 const { playCombatSounds, getFireworksSceneTime } = useGameAudio(audioSettings, menuActive, park)
 
@@ -349,6 +359,7 @@ onUnmounted(() => {
     v-model:audio-settings="audioSettings"
     :state="park"
     :map-id="room.selectedMapId"
+    :art-loader="artLoader"
     :loading-id="room.phase === 'loading' ? room.loadingId : undefined"
     :loading-progress="room.loadingProgress"
     :ranked="room.roomType === 'ranked'"

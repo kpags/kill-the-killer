@@ -26,7 +26,6 @@ import { isFiringRangeSpot } from '../shared/firingRange.js'
 import { isArtSpot } from '../shared/parkActivity.js'
 import './parkActivity.css'
 import { createParkRenderer } from './parkRenderer.js'
-import { createParkArtLoader } from './parkArtLoader.js'
 import { nearestModel } from './parkPicking.js'
 import { perkIcon, perkName } from './perkArt.js'
 import { normalizePerkSlots, perkDescriptions } from '../shared/perks.js'
@@ -38,6 +37,7 @@ const audioSettings = defineModel('audioSettings', { type: Object, required: tru
 const props = defineProps({
   state: Object,
   mapId: { type: String, default: 'park' },
+  artLoader: { type: Object, required: true },
   loadingId: String,
   loadingProgress: Object,
   ranked: Boolean,
@@ -53,7 +53,7 @@ const props = defineProps({
 })
 
 const mapLabel = computed(() => mapName(props.mapId))
-const artLoader = createParkArtLoader(props.mapId)
+const { artLoader } = props
 const stopVote = computed(() => props.state?.stopVote)
 const exitLocked = computed(() => props.ranked && !props.host)
 const actionSlots = ['Phone', 'Talk', 'Dance', 'Scream', null, null]
@@ -751,20 +751,17 @@ watch([artReady, loadError, () => props.loadingId, () => props.reconnecting],
     report()
   })
 
-function loadCue(kind, urgent) {
+function loadCue(kind) {
   if (!victimCueArt[kind] || loadedCueArt[kind]) return
-  artLoader.cue(victimCueArt[kind], urgent).then((url) => {
+  artLoader.cue(victimCueArt[kind], true).then((url) => {
     if (!disposed) loadedCueArt[kind] = url
   }).catch((error) => {
     if (!disposed) console.warn(`Optional ${kind} artwork did not load.`, error)
   })
 }
 
-watch([artReady, () => Boolean(props.state && !props.loadingId)], ([ready, playing]) => {
-  if (ready && playing) for (const kind of Object.keys(victimCueArt)) loadCue(kind, kind === cueKind.value)
-})
-watch(cueKind, (kind) => {
-  if (artReady.value) loadCue(kind, true)
+watch([artReady, cueKind], ([ready, kind]) => {
+  if (ready) loadCue(kind)
 })
 watch(() => Boolean(props.state?.result), (showWinner) => {
   if (!showWinner) return
@@ -973,6 +970,7 @@ onMounted(async () => {
 
   try {
     await artLoader.loadRequired((loaded, total) => {
+      if (disposed) return
       loadedImages.value = loaded
       totalImages.value = total
     })
@@ -983,7 +981,6 @@ onMounted(async () => {
     frameId = requestAnimationFrame(render)
   } catch (error) {
     if (disposed) return
-    artLoader.dispose()
     console.warn(`Could not prepare ${mapLabel.value} gameplay artwork.`, error)
     loadError.value = `${mapLabel.value} artwork could not load.`
   }
@@ -991,7 +988,6 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disposed = true
-  artLoader.dispose()
   clearTimeout(noticeTimeout)
   clearSlotTooltip()
   release()

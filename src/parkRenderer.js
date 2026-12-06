@@ -483,6 +483,7 @@ export function createParkRenderer(canvas, atlasFor, getFireworksSceneTime, mapA
     const width = Math.round(canvas.clientWidth * ratio)
     const height = Math.round(canvas.clientHeight * ratio)
     if (width < 1 || height < 1) return { faded: 0, head: null, hoveredId: null, attackId: null, serverNow: state.serverTime }
+    const scene = atlasFor(area.art)
     if (canvas.width !== width) canvas.width = width
     if (canvas.height !== height) canvas.height = height
     const viewWidth = state.spectating ? area.width : narrowViewport.matches ? mapAreas[0].width : designWidth
@@ -518,7 +519,8 @@ export function createParkRenderer(canvas, atlasFor, getFireworksSceneTime, mapA
     ctx.fillRect(0, 0, width, height)
     ctx.filter = 'none'
 
-    if (lastArea !== state.area) {
+    const changedArea = lastArea !== state.area
+    if (changedArea) {
       visible.clear()
       hoveredId = null
       lastArea = state.area
@@ -607,7 +609,12 @@ export function createParkRenderer(canvas, atlasFor, getFireworksSceneTime, mapA
       hoverStartedAt = time
     }
     ctx.setTransform(scale, 0, 0, scale, offsetX, offsetY)
-    const scene = atlasFor(area.art)
+    if (changedArea) {
+      const left = mapAreas[state.area - 1]
+      const right = mapAreas[state.area + 1]
+      if (left && (!area.exits || area.exits.left != null)) atlasFor(left.art, false)
+      if (right && (!area.exits || area.exits.right != null)) atlasFor(right.art, false)
+    }
     const sceneTime = area.id === 'fireworks' ? getFireworksSceneTime() ?? time : time
     const sceneFrame = frameAt(scene, sceneTime)
     if (penaltyStrength) {

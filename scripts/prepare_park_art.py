@@ -362,6 +362,22 @@ def spear_atlas():
     return {**metadata, "tips": tips}
 
 
+def starter_atlases(metadata):
+    """Extract first frames without changing the runtime atlas cell dimensions."""
+    output = OUTPUT / "starter"
+    output.mkdir(exist_ok=True)
+    for name, spec in metadata.items():
+        scene = name[0].isdigit() or name.startswith("city-")
+        hazard = name.startswith(("vehicle-", "police-"))
+        pose = any(name in (f"{color}-sit", f"{color}-sprint") for color in COLORS)
+        if not scene and (not (hazard or pose) or len(spec["durations"]) == 1):
+            continue
+        with Image.open(OUTPUT / f"{name}.webp") as source:
+            frame = source.crop((0, 0, spec["width"], spec["height"])).convert("RGBA")
+            options = {"quality": 72, "alpha_quality": 100} if scene else {"lossless": True}
+            frame.save(output / f"{name}-starter.webp", method=6, **options)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--poses", nargs="+", choices=POSES, help="Update only these actor poses in existing atlases")
@@ -373,8 +389,12 @@ def main():
     parser.add_argument("--map", choices=("park", "city"), help="Update the selected map scene atlases")
     parser.add_argument("--vehicles", action="store_true", help="Update the City vehicle atlases")
     parser.add_argument("--police", action="store_true", help="Update the City police actor atlases")
+    parser.add_argument("--starter", action="store_true", help="Extract starter images from the existing WebP atlases")
     args = parser.parse_args()
     OUTPUT.mkdir(exist_ok=True)
+    if args.starter:
+        starter_atlases(json.loads((OUTPUT / "atlases.json").read_text(encoding="utf-8")))
+        return
     incremental = (args.poses or args.smoke or args.rock or args.spear or args.utility_effects
                    or args.stab_impact or args.map or args.vehicles or args.police)
     metadata = json.loads((OUTPUT / "atlases.json").read_text(encoding="utf-8")) if incremental else {}
@@ -412,6 +432,8 @@ def main():
     if args.stab_impact or not incremental:
         metadata["knife-hand-impact"] = stab_impact_atlas()
     (OUTPUT / "atlases.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    if not incremental or args.map or args.poses or args.vehicles or args.police:
+        starter_atlases(metadata)
 
 
 if __name__ == "__main__":
