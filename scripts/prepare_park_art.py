@@ -68,7 +68,7 @@ def bat_swing_frame(frame):
     return frame
 
 
-def actor_frame(frame, preserve_details=False, consumable=False):
+def actor_frame(frame, preserve_details=False, consumable=False, blowgun=False, police_cap=False):
     """Isolate the saturated body and keep a dark outline around it."""
     frame = frame.convert("RGBA")
     frame.thumbnail((300, 320), Image.Resampling.LANCZOS)
@@ -114,11 +114,32 @@ def actor_frame(frame, preserve_details=False, consumable=False):
         silhouette.paste(frame, mask=core)
         silhouette.putalpha(ink.filter(ImageFilter.GaussianBlur(0.6)).point(lambda value: 0 if value < 18 else value))
         return silhouette
-    if preserve_details:
+    if police_cap:
+        # The neutral gray visor is too dark for the saturated mask. Keep it near the cap.
+        _, top, _, bottom = core.getbbox()
+        body_height = bottom - top
+        brim_top = top + body_height // 10
+        brim_bottom = top + body_height // 4
+        detail_mask = Image.frombytes("L", frame.size, bytes(
+            255 if (brim_top <= i // width < brim_bottom
+                    and min(r, g, b) >= 32 and max(r, g, b) - min(r, g, b) <= 30) else 0
+            for i, (r, g, b, _) in enumerate(pixels)
+        ))
+        core = ImageChops.lighter(core, ImageChops.multiply(detail_mask, core.filter(ImageFilter.MaxFilter(37))))
+    elif preserve_details or blowgun:
         # Preserve small props and marks near the character while removing the background.
         detail = frame.convert("RGB").split()
         brightest = ImageChops.lighter(ImageChops.lighter(detail[0], detail[1]), detail[2])
         detail_mask = brightest.point(lambda value: 255 if value >= 48 else 0)
+        if blowgun:
+            # The dark barrel extends past the head. Keep detail there without restoring the body halo.
+            left, top, right, bottom = core.getbbox()
+            body_height = bottom - top
+            head = core.crop((left, top, right, top + body_height // 8))
+            barrel = (left + head.getbbox()[2], top + body_height // 4, width, top + body_height * 2 // 3)
+            barrel_mask = Image.new("L", frame.size)
+            barrel_mask.paste(detail_mask.crop(barrel), barrel[:2])
+            detail_mask = barrel_mask
         core = ImageChops.lighter(core, ImageChops.multiply(detail_mask, core.filter(ImageFilter.MaxFilter(37))))
     # Close gaps from the dark ink inside the body before adding the outer outline.
     core = core.filter(ImageFilter.MaxFilter(9)).filter(ImageFilter.MinFilter(9))
@@ -162,9 +183,9 @@ def pistol_flash(frames):
 def actor_atlas(color, pose, sources, body_height, source_dir=None):
     frames = []
     durations = []
-    preserve_details = pose.startswith("phone-") or pose in {"blowgun", "pistol", "stab"}
+    preserve_details = pose.startswith("phone-") or pose in {"pistol", "stab"}
     if color == "police":
-        preserve_details = pose in {"death", "attack", "walk"}
+        preserve_details = pose in {"death", "attack"}
     consumable = pose in {"consume", "drink"}
     bump = pose.startswith("bump-")
     for source in sources:
@@ -179,7 +200,10 @@ def actor_atlas(color, pose, sources, body_height, source_dir=None):
                 elif pose == "bat-swing":
                     frames.append(bat_swing_frame(frame))
                 else:
-                    frames.append(actor_frame(frame, preserve_details=preserve_details, consumable=consumable))
+                    frames.append(actor_frame(
+                        frame, preserve_details=preserve_details, consumable=consumable,
+                        blowgun=pose == "blowgun", police_cap=color == "police" and pose == "walk",
+                    ))
     bounds = [frame.getchannel("A").getbbox() for frame in frames]
     original_bounds = bounds
     flash = pistol_flash(frames) if pose == "pistol" else None
@@ -416,7 +440,7 @@ def main():
         metadata.update(vehicle_atlases())
     if args.police or not incremental:
         source_dir = ASSETS / "maps" / "city" / "police"
-        for pose, source, height in (("idle", "idle.png", 120), ("walk", "walk.gif", 117),
+        for pose, source, height in (("idle", "idle.png", 120), ("walk", "walk.gif", 114),
                                      ("sprint", "sprint.gif", 108), ("attack", "attack.gif", 120),
                                      ("death", "death.gif", 120)):
             metadata[f"police-{pose}"] = actor_atlas("police", pose, (source,), height, source_dir)
