@@ -8,7 +8,7 @@ import { playableMapIds } from '../shared/park.js'
 import { winnerDisplayMs } from '../shared/combat.js'
 import { createParkSession, interactInPark, lockFiringRangeInPark, parkView, playParkAction, setParkInput,
   shootBasketballInPark, stepPark, stopParkInput } from './parkSession.js'
-import { advanceParkCombat, announceStartupDisconnects, attackInPark, equipParkItem, removeParkPlayer, spectateInPark, startParkItemSkill,
+import { advanceParkCombat, attackInPark, equipParkItem, removeParkPlayer, spectateInPark, startParkItemSkill,
   stopParkItemSkill, stunInPark } from './parkCombat.js'
 import { useSmokeInPark, useUtilityInPark } from './parkSmoke.js'
 import { normalizeInventorySlots, unlockedInventorySlots } from '../shared/inventory.js'
@@ -42,7 +42,7 @@ export function createLobbyServer({
   rankReturnMs = rankExitMs,
   logger = console,
   authRefreshMs = 30_000,
-  mapLoadTimeoutMs = 60_000,
+  mapLoadTimeoutMs = 120_000,
   stopVoteMs = 15_000,
 } = {}) {
   const rooms = new Map()
@@ -89,6 +89,11 @@ export function createLobbyServer({
       selectedMapId: room.selectedMapId,
       phase: room.game ? 'park' : room.loading ? 'loading' : 'lobby',
       loadingId: room.loading?.id ?? room.game?.loadingId,
+      ...(room.loading && { loadingProgress: {
+        ready: room.loading.ready.size,
+        total: room.slots.filter((member) => member && !member.isBot).length,
+        remainingMs: Math.max(0, Math.ceil(room.loading.expiresAt - performance.now())),
+      } }),
       startError: room.startError,
       slots: room.slots.map((player) => player && ({
         id: player.id,
@@ -235,10 +240,7 @@ export function createLobbyServer({
 
   function finishLoading(room, wallTime) {
     const players = room.slots.filter(Boolean)
-    if (players.length < 2) {
-      room.loading = null
-      room.startError = 'Too few players remain to start. Invite another player and try again.'
-    } else if (players.every((player) => player.isBot
+    if (players.every((player) => player.isBot
       || (player.socket?.readyState === WebSocket.OPEN && room.loading.ready.has(player.id)))) {
       const loading = room.loading
       room.game = createGame(players, Math.random, room.selectedModeId, wallTime, room.selectedMapId)
@@ -246,34 +248,32 @@ export function createLobbyServer({
       room.game.lastStepAt = wallTime
       if (settleMatch) trackMatch(room.game, randomUUID(), players, room.roomType)
       else if (room.roomType === 'ranked') trackRankedMatch(room.game, randomUUID(), players)
-      announceStartupDisconnects(room.game, loading.departures, wallTime)
       room.loading = null
     }
     broadcast(room)
     if (room.game) broadcastPark(room, wallTime)
   }
 
-  function removeLoadingPlayers(room, players, reason, wallTime) {
-    for (const player of players) {
-      room.loading.departures.push(player.name)
-      room.loading.ready.delete(player.id)
-      room.slots[room.slots.indexOf(player)] = null
-      send(player.socket, { type: 'room_closed', reason })
-      detach(player)
+  function schedulePlayerExpiry(player) {
+    clearTimeout(player.expiry)
+    player.expiry = setTimeout(() => removePlayer(player), reconnectGraceMs)
+    player.expiry.unref()
+  }
+
+  function abortLoading(room, reason) {
+    room.loading = null
+    room.startError = reason
+    for (const player of room.slots) {
+      if (player && !player.isBot && !player.socket) schedulePlayerExpiry(player)
     }
-    if (transferHost(room)) finishLoading(room, wallTime)
-    else closeRoom(room)
+    broadcast(room)
   }
 
   function expireLoading(room, wallTime) {
     if (wallTime < room.loading.expiresAt) return false
-    const unready = room.slots.filter((player) => player && !player.isBot
-      && (player.socket?.readyState !== WebSocket.OPEN || !room.loading.ready.has(player.id)))
-    if (unready.some((player) => player.id === room.hostId && player.socket?.readyState !== WebSocket.OPEN)) {
-      closeRoom(room, 'The host left the room.')
-      return true
-    }
-    removeLoadingPlayers(room, unready, 'The map took too long to load.', wallTime)
+    const waiting = room.slots.filter((player) => player && !player.isBot && !room.loading.ready.has(player.id))
+    logger.warn?.('Map loading timed out.', { loadingId: room.loading.id, mapId: room.selectedMapId, waiting: waiting.length })
+    abortLoading(room, 'The map took too long to load for some players. Start again to retry.')
     return true
   }
 
@@ -303,7 +303,11 @@ export function createLobbyServer({
     const wallTime = performance.now()
     const wasHost = player.id === room.hostId
     if (wasHost && !room.game) return closeRoom(room, 'The host left the room.', player)
-    if (room.loading) return removeLoadingPlayers(room, [player], 'You left while the map was loading.', wallTime)
+    if (room.loading) {
+      room.slots[index] = null
+      detach(player)
+      return abortLoading(room, 'A player left while the map was loading. Start again to retry.')
+    }
 
     const now = matchTime(room.game, wallTime)
     updateMatchDeadline(room.game, now)
@@ -442,7 +446,8 @@ export function createLobbyServer({
       if (!room.loading || message.loadingId !== room.loading.id) return
       if (expireLoading(room, wallTime)) return
       if (type === 'map_failed') {
-        removeLoadingPlayers(room, [player], 'The map could not load.', wallTime)
+        logger.warn?.('Required map artwork failed to load.', { loadingId: room.loading.id, mapId: room.selectedMapId, playerId: player.id })
+        abortLoading(room, `${player.name} could not load the map artwork. Start again to retry.`)
       } else if (!room.loading.ready.has(player.id)) {
         room.loading.ready.add(player.id)
         finishLoading(room, wallTime)
@@ -528,7 +533,7 @@ export function createLobbyServer({
           }
         }
         room.startError = null
-        room.loading = { id: randomUUID(), expiresAt: wallTime + mapLoadTimeoutMs, ready: new Set(), departures: [] }
+        room.loading = { id: randomUUID(), expiresAt: wallTime + mapLoadTimeoutMs, ready: new Set() }
         broadcast(room)
         return result()
       }
@@ -671,8 +676,11 @@ export function createLobbyServer({
         stopParkItemSkill(player.room.game, player.id, matchTime(player.room.game))
       }
       broadcast(player.room)
-      player.expiry = setTimeout(() => removePlayer(player), reconnectGraceMs)
-      player.expiry.unref()
+      if (player.room.loading) {
+        logger.warn?.('Room socket disconnected during loading.', { loadingId: player.room.loading.id, mapId: player.room.selectedMapId, code })
+        return
+      }
+      schedulePlayerExpiry(player)
     })
   })
 

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
 import { crc32, deflateSync } from 'node:zlib'
 import test from 'node:test'
 import { WebSocket } from 'ws'
@@ -214,6 +215,7 @@ test('map loading locks the room and waits for each online human to confirm the 
   let startedAt
   const connect = await setup(context, {
     autoLoadMap: false,
+    reconnectGraceMs: 50,
     createGame(players, random, modeId, now, mapId) {
       startedAt = now
       return createParkSession(players, random, modeId, now, mapId)
@@ -222,8 +224,9 @@ test('map loading locks the room and waits for each online human to confirm the 
   const [host, guest, viewer] = await Promise.all([connect(), connect(), connect()])
   const [created, joined] = await readyRoom(host, [guest], { mapId: 'city', modeId: 'Hitman' })
   await host.command('start')
-  const { room: { loadingId, selectedMapId } } = await guest.waitFor((message) => message.room?.phase === 'loading')
+  const { room: { loadingId, selectedMapId, loadingProgress } } = await guest.waitFor((message) => message.room?.phase === 'loading')
   assert.equal(selectedMapId, 'city')
+  assert.deepEqual([loadingProgress.ready, loadingProgress.total], [0, 2])
   assert.deepEqual((await viewer.command('list_rooms')).rooms, [])
   assert.match((await viewer.command('join', { code: created.room.code })).error, /loading/)
   assert.match((await host.command('select_map', { mapId: 'park' })).error, /loading/)
@@ -232,6 +235,9 @@ test('map loading locks the room and waits for each online human to confirm the 
   await host.command('map_ready', { loadingId: 'old' })
   assert.equal(startedAt, undefined)
 
+  guest.socket.close()
+  await host.waitFor(({ room }) => room?.loadingId === loadingId && room.slots[1]?.connected === false)
+  await delay(100)
   const reconnected = await guest.reconnect()
   assert.equal((await reconnected.command('resume', { token: joined.token })).room.loadingId, loadingId)
   await host.command('map_ready', { loadingId })
@@ -244,35 +250,47 @@ test('map loading locks the room and waits for each online human to confirm the 
   assert.ok(state.matchEndsAt > state.serverTime)
 })
 
-test('failed map load transfers the host and announces the departure in the first match snapshot', async (context) => {
+test('failed map load returns the full roster to the lobby and ignores messages from the failed attempt', async (context) => {
   const connect = await setup(context, { autoLoadMap: false })
   const [host, first, second] = await Promise.all([connect(), connect(), connect()])
-  const [created, joined] = await readyRoom(host, [first, second])
+  const [created] = await readyRoom(host, [first, second])
   await host.command('start')
   const { room: { loadingId } } = await first.waitFor((message) => message.room?.phase === 'loading')
   await second.command('map_ready', { loadingId })
   await host.command('map_failed', { loadingId })
-  assert.match((await host.waitFor((message) => message.type === 'room_closed')).reason, /could not load/)
-  const { room } = await first.waitFor((message) => message.room?.hostId === joined.playerId)
-  assert.equal(room.phase, 'loading')
-  assert.equal((await host.command('resume', { token: created.token })).code, 'SESSION_ENDED')
+  for (const client of [host, first, second]) {
+    const { room } = await client.waitFor(({ room }) => room?.phase === 'lobby' && room.startError)
+    assert.match(room.startError, /could not load/)
+    assert.equal(room.code, created.room.code)
+    assert.equal(room.hostId, created.playerId)
+    assert.equal(room.slots.filter(Boolean).length, 3)
+  }
+  await host.command('start')
+  const { room: retried } = await first.waitFor(({ room }) => room?.phase === 'loading' && room.loadingId !== loadingId)
+  await host.command('map_failed', { loadingId })
   await first.command('map_ready', { loadingId })
-  const { state } = await second.waitFor((message) => message.type === 'park')
-  assert.deepEqual(state.combatFeed.map(({ kind, actor }) => [kind, actor.name]), [['startup-disconnect', host.username]])
+  await host.command('map_ready', { loadingId: retried.loadingId })
+  await second.command('map_ready', { loadingId: retried.loadingId })
+  const { room: waiting } = await second.waitFor(({ room }) => room?.loadingId === retried.loadingId && room.loadingProgress?.ready === 2)
+  assert.equal(waiting.phase, 'loading')
+  await first.command('map_ready', { loadingId: retried.loadingId })
+  await second.waitFor(({ type }) => type === 'park')
 })
 
-test('map load timeout returns a room below the minimum to the lobby', async (context) => {
+test('map load timeout returns all six human players to the lobby even when enough are ready', async (context) => {
   const connect = await setup(context, { autoLoadMap: false, mapLoadTimeoutMs: 250 })
-  const [host, guest] = await Promise.all([connect(), connect()])
-  await readyRoom(host, [guest])
+  const [host, ...guests] = await Promise.all(Array.from({ length: 6 }, () => connect()))
+  const [created] = await readyRoom(host, guests)
   await host.command('start')
-  const { room: { loadingId } } = await guest.waitFor((message) => message.room?.phase === 'loading')
-  await host.command('map_ready', { loadingId })
-  assert.match((await guest.waitFor((message) => message.type === 'room_closed')).reason, /long to load/)
-  const { room } = await host.waitFor((message) => message.room?.startError)
-  assert.equal(room.phase, 'lobby')
-  assert.equal(room.slots.filter(Boolean).length, 1)
-  assert.match(room.startError, /Too few players/)
+  const { room: { loadingId } } = await guests.at(-1).waitFor((message) => message.room?.phase === 'loading')
+  await Promise.all([host, ...guests.slice(0, -1)].map((client) => client.command('map_ready', { loadingId })))
+  for (const client of [host, ...guests]) {
+    const { room } = await client.waitFor(({ room }) => room?.startError)
+    assert.equal(room.phase, 'lobby')
+    assert.equal(room.code, created.room.code)
+    assert.equal(room.slots.filter(Boolean).length, 6)
+    assert.match(room.startError, /too long to load/)
+  }
 })
 
 test('Ranked stop votes enforce host authority, freeze actions and time, and resume on a tie', async (context) => {

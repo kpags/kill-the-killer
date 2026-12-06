@@ -39,10 +39,6 @@ function addCombatFeed(game, kind, { name, color }, now, target, limit = combatF
   game.combatFeed.set(kind, entries.slice(-limit))
 }
 
-export function announceStartupDisconnects(game, names, now) {
-  for (const name of names) addCombatFeed(game, 'startup-disconnect', { name }, now, undefined, names.length)
-}
-
 export function removeParkPlayer(game, playerId, now) {
   const player = game.players.get(playerId)
   if (!player) return

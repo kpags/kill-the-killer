@@ -37,6 +37,7 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
   let nextRequestId = 0
   let retryTimer
   let reconnectDeadline = 0
+  let loadingDeadline = 0
   let disposed = false
 
   function clearRoom() {
@@ -44,6 +45,7 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
     token = null
     saveSession(accountStorageKey, null)
     reconnectDeadline = 0
+    loadingDeadline = 0
     reconnecting.value = false
     playerId.value = null
     room.value = null
@@ -59,6 +61,7 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
     if (room.value?.hostId !== snapshot.hostId) {
       saveSession(accountStorageKey, token, snapshot.hostId === playerId.value)
     }
+    loadingDeadline = snapshot.loadingProgress ? Date.now() + snapshot.loadingProgress.remainingMs : 0
     room.value = snapshot
   }
 
@@ -106,7 +109,7 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
     socket = new WebSocket(import.meta.env.VITE_WS_URL || url)
     const connection = socket
     opening = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => connection.close(), 3000)
+      const timer = setTimeout(() => connection.close(), loadingDeadline ? 8000 : 3000)
       connection.addEventListener('open', () => {
         clearTimeout(timer)
         opening = null
@@ -145,7 +148,7 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
       const timer = setTimeout(() => {
         pending.delete(requestId)
         reject(new Error('The room server did not respond.'))
-        connection.close()
+        if (type !== 'map_ready' && type !== 'map_failed') connection.close()
       }, 4000)
       pending.set(requestId, { resolve, reject, timer })
       connection.send(JSON.stringify({ type, requestId, ...fields }))
@@ -170,7 +173,7 @@ export function createRoomConnection(onRoomClosed, onParkSounds, { accountId, on
   function beginReconnect() {
     if (!token || reconnecting.value || disposed) return
     reconnecting.value = true
-    reconnectDeadline = Date.now() + reconnectWindowMs
+    reconnectDeadline = Math.max(Date.now(), loadingDeadline) + reconnectWindowMs
     retryTimer = setTimeout(resume, 250)
   }
 

@@ -25,7 +25,8 @@ import { isBasketballSpot } from '../shared/basketball.js'
 import { isFiringRangeSpot } from '../shared/firingRange.js'
 import { isArtSpot } from '../shared/parkActivity.js'
 import './parkActivity.css'
-import { createParkRenderer, loadParkArt } from './parkRenderer.js'
+import { createParkRenderer } from './parkRenderer.js'
+import { createParkArtLoader } from './parkArtLoader.js'
 import { nearestModel } from './parkPicking.js'
 import { perkIcon, perkName } from './perkArt.js'
 import { normalizePerkSlots, perkDescriptions } from '../shared/perks.js'
@@ -38,6 +39,7 @@ const props = defineProps({
   state: Object,
   mapId: { type: String, default: 'park' },
   loadingId: String,
+  loadingProgress: Object,
   ranked: Boolean,
   host: Boolean,
   playerId: { type: String, required: true },
@@ -51,6 +53,7 @@ const props = defineProps({
 })
 
 const mapLabel = computed(() => mapName(props.mapId))
+const artLoader = createParkArtLoader(props.mapId)
 const stopVote = computed(() => props.state?.stopVote)
 const exitLocked = computed(() => props.ranked && !props.host)
 const actionSlots = ['Phone', 'Talk', 'Dance', 'Scream', null, null]
@@ -95,6 +98,9 @@ let touchSkillHoldStartedAt = null
 const itemsDisabled = computed(() => props.state?.penaltyUntil != null)
 const victimCueArt = { killed: killedCueArt, busted: bustedCueArt, stunned: stunnedCueArt }
 const victimCueLabels = { killed: 'Killed', busted: 'Busted', stunned: 'Stunned' }
+const loadedCueArt = reactive({})
+const cueKind = computed(() => props.state?.victimCue?.kind)
+const cueUrl = computed(() => loadedCueArt[cueKind.value])
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
 const idleSprites = import.meta.glob('../assets/gameplay/*-idle.webp', { eager: true, import: 'default', query: '?url' })
 const pressed = new Set()
@@ -106,6 +112,8 @@ const canvas = ref(null)
 const overheadPrompt = ref(null)
 const victimCueElement = ref(null)
 const artReady = ref(false)
+const loadedImages = ref(0)
+const totalImages = ref(0)
 const penaltyActive = ref(false)
 const penaltyStrength = ref(0)
 const wanted = computed(() => props.state?.wantedSeconds > 0)
@@ -121,6 +129,16 @@ const killerCredit = computed(() => {
 })
 const respawnCurtain = ref(null)
 const loadError = ref('')
+const loadingNotice = computed(() => {
+  if (loadError.value) return loadError.value
+  if (props.reconnecting) return 'Reconnecting…'
+  if (!artReady.value) {
+    const progress = totalImages.value ? ` · ${loadedImages.value}/${totalImages.value}` : ''
+    return `Loading ${mapLabel.value}${progress}`
+  }
+  const players = props.loadingProgress
+  return players ? `Waiting for players · ${players.ready}/${players.total} ready` : `Loading ${mapLabel.value}`
+})
 const pauseError = ref('')
 const gameplayNotice = ref(null)
 const pauseScreen = ref(null)
@@ -715,14 +733,39 @@ watch(() => Boolean(stopVote.value), async (open) => {
 }, { immediate: true })
 
 watch([artReady, loadError, () => props.loadingId, () => props.reconnecting],
-  async ([ready, error, loadingId, reconnecting]) => {
+  ([ready, error, loadingId, reconnecting], _, onCleanup) => {
     if (!loadingId || reconnecting || (!ready && !error)) return
-    try {
-      await props.command(error ? 'map_failed' : 'map_ready', { loadingId })
-    } catch {
-      // The room connection retries on disconnect and reports readiness again after resuming.
+    let active = true
+    let retry
+    onCleanup(() => {
+      active = false
+      clearTimeout(retry)
+    })
+    async function report() {
+      try {
+        await props.command(error ? 'map_failed' : 'map_ready', { loadingId })
+      } catch {
+        if (active) retry = setTimeout(report, 750)
+      }
     }
+    report()
   })
+
+function loadCue(kind, urgent) {
+  if (!victimCueArt[kind] || loadedCueArt[kind]) return
+  artLoader.cue(victimCueArt[kind], urgent).then((url) => {
+    if (!disposed) loadedCueArt[kind] = url
+  }).catch((error) => {
+    if (!disposed) console.warn(`Optional ${kind} artwork did not load.`, error)
+  })
+}
+
+watch([artReady, () => Boolean(props.state && !props.loadingId)], ([ready, playing]) => {
+  if (ready && playing) for (const kind of Object.keys(victimCueArt)) loadCue(kind, kind === cueKind.value)
+})
+watch(cueKind, (kind) => {
+  if (artReady.value) loadCue(kind, true)
+})
 watch(() => Boolean(props.state?.result), (showWinner) => {
   if (!showWinner) return
   if (pauseDialog.value?.open) pauseDialog.value.close()
@@ -929,18 +972,18 @@ onMounted(async () => {
   }, 80)
 
   try {
-    const [art] = await Promise.all([loadParkArt(props.mapId), ...Object.values(victimCueArt).map((url) => {
-      const image = new Image()
-      image.src = url
-      return image.decode()
-    })])
+    await artLoader.loadRequired((loaded, total) => {
+      loadedImages.value = loaded
+      totalImages.value = total
+    })
     if (disposed) return
-    purplePortrait.value = art['purple-idle'].image.toDataURL()
-    draw = createParkRenderer(canvas.value, art, props.getFireworksSceneTime, mapAreas.value)
+    purplePortrait.value = artLoader.atlas('purple-idle').image.toDataURL()
+    draw = createParkRenderer(canvas.value, artLoader.atlas, props.getFireworksSceneTime, mapAreas.value)
     artReady.value = true
     frameId = requestAnimationFrame(render)
   } catch (error) {
     if (disposed) return
+    artLoader.dispose()
     console.warn(`Could not prepare ${mapLabel.value} gameplay artwork.`, error)
     loadError.value = `${mapLabel.value} artwork could not load.`
   }
@@ -948,6 +991,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   disposed = true
+  artLoader.dispose()
   clearTimeout(noticeTimeout)
   clearSlotTooltip()
   release()
@@ -1150,7 +1194,7 @@ defineExpose({ readState })
           </ul>
         </aside>
         <p v-if="loadError || reconnecting || loadingId || !state || !artReady" class="park-notice" role="status">
-          {{ loadError || (reconnecting ? 'Reconnecting…' : `Loading ${mapLabel}`) }}
+          {{ loadingNotice }}
         </p>
         <div v-if="penaltyActive && !wanted" class="park-penalty-status" role="status">
           <p class="park-penalty-title">IN PENALTY</p>
@@ -1376,8 +1420,8 @@ defineExpose({ readState })
     <div v-if="wanted" class="park-wanted-edge" aria-hidden="true"></div>
     <div v-if="blackout || state?.respawnedAt != null" ref="respawnCurtain" class="park-blackout" aria-hidden="true"></div>
     <div v-if="state?.victimCue && !state.result" :key="state.victimCue.startedAt" ref="victimCueElement"
-      class="park-victim-cue" :class="{ 'park-busted-cue': state.victimCue.kind === 'busted' }"
-      :style="{ backgroundImage: `url(${victimCueArt[state.victimCue.kind]})` }">
+      class="park-victim-cue" :class="{ 'park-busted-cue': state.victimCue.kind === 'busted', 'park-cue-fallback': !cueUrl }"
+      :style="{ backgroundImage: cueUrl ? `url(${cueUrl})` : undefined }">
       <span class="park-feedback-status" role="status">{{ victimCueLabels[state.victimCue.kind] }}</span>
       <p v-if="killerCredit" class="park-killer-credit">
         {{ killerCredit }}<span aria-hidden="true">{{ killerCredit }}</span>
@@ -2076,6 +2120,18 @@ defineExpose({ readState })
 }
 
 .park-busted-cue { background-size: 400% 400%; }
+
+.park-cue-fallback { display: grid; place-items: center; }
+.park-cue-fallback .park-feedback-status {
+  position: static;
+  width: auto;
+  height: auto;
+  clip-path: none;
+  color: #fff;
+  font-size: clamp(1.5rem, 7vmin, 3rem);
+  font-weight: 900;
+  text-shadow: 2px 2px #000;
+}
 
 .park-winner {
   position: fixed;

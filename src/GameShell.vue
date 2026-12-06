@@ -350,6 +350,7 @@ onUnmounted(() => {
     :state="park"
     :map-id="room.selectedMapId"
     :loading-id="room.phase === 'loading' ? room.loadingId : undefined"
+    :loading-progress="room.loadingProgress"
     :ranked="room.roomType === 'ranked'"
     :host="room.hostId === playerId"
     :player-id="playerId"
